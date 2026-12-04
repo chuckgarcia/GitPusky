@@ -1,0 +1,55 @@
+# GitPusky — instrucciones para Claude
+
+GitPusky es el cliente Git de escritorio de Carlos (estilo GitKraken), hecho con Electron, para macOS y Windows.
+Se llama así por Pusky, su pug. Habla con Carlos en español.
+
+## Modo de trabajo
+
+- Trabaja en la copia del repositorio vinculada a la sesión: haz los cambios, el commit y el push a `main` tú mismo.
+- Antes de cada commit, prueba lo que cambiaste (ver "Pruebas").
+- Después del push, revisa que las Actions pasen (`gh run list -R chuckgarcia/GitPusky`) y corrige si algo falla.
+- Al terminar, dile a Carlos qué cambió y recuérdale hacer `git pull` en `~/git/gitpusky`, su copia local en la Mac.
+- Si hay versión nueva, dale el enlace al Release y recuérdale reinstalar.
+
+## Versiones y Releases
+
+1. Sube la versión en `package.json`, siguiendo semver: corrección = patch, función nueva = minor.
+2. Agrega la entrada en `CHANGELOG.md`.
+3. Haz el commit y el push a `main`.
+4. Crea y sube el tag con `git tag vX.Y.Z` y `git push origin vX.Y.Z`.
+5. `.github/workflows/release.yml` compila el `.dmg` (macOS arm64) y el `.exe` (Windows x64) y publica el Release.
+6. Confirma que el Release tenga los dos instaladores.
+
+Para reinstalar en Mac:
+1. Descargar el `.dmg` del Release y reemplazar la app en Aplicaciones.
+2. Si macOS dice que está dañada, ejecutar `xattr -cr /Applications/GitPusky.app` y `codesign --force --deep -s - /Applications/GitPusky.app`.
+
+## Reglas
+
+- **No cambies `build/icon.png` ni `renderer/icon.png`.** El ícono es un diseño elegido por Carlos.
+- La app **no está firmada**. No agregues certificados ni secretos sin hablarlo antes.
+- **Acciones del flujo:** fijadas por SHA de commit, con la versión en un comentario. Al actualizarlas, verifica el SHA del tag y que las opciones usadas sigan existiendo.
+- **Datos del usuario:** `main.js` mantiene `userData` en la carpeta `Ramas`, el nombre anterior de la app. No lo cambies, o se pierden los repos recientes y las preferencias.
+- **Compatibilidad con Windows:**
+  - Usa `path.delimiter` y `path.join`.
+  - Ejecuta git siempre con `execFile` y argumentos en arreglo, nunca con shell.
+  - Los atajos se escriben con símbolos de Mac en el HTML y se traducen en `app.js`.
+- **Seguridad de la interfaz:** sigue con `contextIsolation`, `sandbox` y sin `nodeIntegration`. El renderer solo habla con git a través de `preload.js`.
+- Toda la interfaz y los mensajes van en español.
+
+## Estructura
+
+- `main.js`: proceso principal. Ejecuta git, maneja la ventana, el menú, los repos recientes y detecta merge o rebase en curso.
+- `preload.js`: el puente `window.api`. En `renderer/app.js` se usa como `bridge`.
+- `renderer/app.js`: lógica de la interfaz (barra lateral, grafo, detalle, staging, comparación y acciones).
+- `renderer/graph.js`: cálculo de carriles y dibujo del grafo en canvas.
+- `renderer/diff.js`: lectura de diffs unificados y vistas dividida y unificada.
+- `scripts/captura.js`: herramienta de desarrollo para capturas sin pantalla. No se empaqueta.
+
+## Pruebas
+
+- Revisa la sintaxis con `for f in main.js preload.js renderer/*.js; do node --check $f; done`.
+- Para la interfaz, crea un repositorio de prueba con ramas, merges y tags, y saca una captura:
+  `xvfb-run -a -s "-screen 0 1500x950x24" npx electron --no-sandbox --disable-gpu scripts/captura.js /tmp/repo /tmp/captura.png`
+- Revisa la captura antes de subir cambios visuales.
+- Electron necesita su binario. Si `npm install` no lo descargó, ejecuta `node node_modules/electron/install.js`.
