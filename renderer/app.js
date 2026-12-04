@@ -1,0 +1,1304 @@
+'use strict';
+/* global Graph, Diff */
+const bridge = window.api;
+const $ = (s, r = document) => r.querySelector(s);
+const esc = Diff.esc;
+
+const ROW_H = 28, LANE_W = 16, PAD = 10, MAX_LANES = 28, LOG_STEP = 2000;
+const COLORS = ['#3fb6f2', '#f2a33f', '#b06cf2', '#5ed17a', '#f25c7a', '#f2e05c', '#5cf2d6', '#f27e3f', '#7a8cf2', '#c3f25c', '#f25cd0', '#9ad0f5'];
+
+const S = {
+  repo: null, repoName: '',
+  headBranch: null, headHash: null,
+  branches: [], remoteBranches: [], tags: [], stashes: [], remotes: [],
+  refsByHash: new Map(),
+  status: { staged: [], unstaged: [], conflicts: 0 },
+  commits: [], indexByHash: new Map(), layout: null,
+  logLimit: LOG_STEP, hasMore: false, loadingMore: false,
+  selected: null, compare: null, search: '', matches: [], matchPos: -1,
+  repoState: null, view: { kind: null }, diff: null,
+  diffMode: localStorage.getItem('diffMode') || 'split',
+  collapsed: JSON.parse(localStorage.getItem('collapsed') || '{}'),
+  refFilter: '', draft: { summary: '', desc: '', amend: false },
+  busy: 0,
+};
+
+if (bridge.platform !== 'darwin') {
+  document.body.classList.add('no-mac');
+  // Los textos de ayuda vienen con símbolos de Mac: los traducimos a Ctrl/Shift
+  document.querySelectorAll('[title]').forEach((el) => {
+    el.title = el.title.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+').replace(/⇧/g, 'Shift+');
+  });
+}
+const MOD = bridge.platform === 'darwin' ? '⌘' : 'Ctrl';
+
+// ============================================================ utilidades
+function shortSha(h) { return h ? h.slice(0, 7) : ''; }
+function fmtDate(t) {
+  return new Date(t * 1000).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+function hashColor(str) {
+  let h = 0;
+  for (const ch of str || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `hsl(${h % 360} 60% 65%)`;
+}
+function initials(name) {
+  const p = (name || '?').trim().split(/\s+/);
+  return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
+}
+function avatar(name, email) {
+  return `<span class="avatar" style="background:${hashColor(email || name)}">${esc(initials(name))}</span>`;
+}
+function laneColor(hash) {
+  const i = S.indexByHash.get(hash);
+  if (i == null) return '#8b95a5';
+  return COLORS[S.layout.rows[i].col % COLORS.length];
+}
+function fileLabel(p) {
+  const i = p.lastIndexOf('/');
+  return i === -1 ? `<span><b>${esc(p)}</b></span>` : `<span><span class="dir">${esc(p.slice(0, i + 1))}</span><b>${esc(p.slice(i + 1))}</b></span>`;
+}
+function cleanErr(s) {
+  return (s || '').split('\n').filter((l) => l.trim() && !/^(remote: )?(Counting|Compressing|Receiving|Resolving|Writing|Enumerating|Total)/.test(l)).join('\n').trim() || 'Error desconocido';
+}
+
+// ============================================================ toasts / modal / menú
+function toast(msg, type = 'info', ms) {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  el.onclick = () => el.remove();
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), ms || (type === 'error' ? 10000 : 4000));
+}
+
+function modal({ title, message = '', fields = [], ok = 'Aceptar', cancel = 'Cancelar', danger = false }) {
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    const fieldsHtml = fields.map((f, i) => {
+      if (f.type === 'checkbox') return `<div class="fld chk"><input type="checkbox" id="mf${i}" ${f.value ? 'checked' : ''}><label for="mf${i}">${esc(f.label)}</label></div>`;
+      if (f.type === 'textarea') return `<div class="fld"><label>${esc(f.label)}</label><textarea id="mf${i}" rows="3" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea></div>`;
+      if (f.type === 'select') return `<div class="fld"><label>${esc(f.label)}</label><select id="mf${i}">${f.options.map((o) => `<option ${o === f.value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+      return `<div class="fld"><label>${esc(f.label)}</label><input id="mf${i}" type="text" spellcheck="false" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}"></div>`;
+    }).join('');
+    back.innerHTML = `<div class="modal"><h3>${esc(title)}</h3>${message ? `<p>${esc(message)}</p>` : ''}${fieldsHtml}
+      <div class="btns">${cancel ? `<button class="btn" data-r="0">${esc(cancel)}</button>` : ''}<button class="primary ${danger ? 'danger' : ''}" data-r="1">${esc(ok)}</button></div></div>`;
+    const close = (val) => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(val); };
+    const collect = () => {
+      const out = {};
+      fields.forEach((f, i) => { const el = back.querySelector('#mf' + i); out[f.name] = f.type === 'checkbox' ? el.checked : el.value; });
+      return out;
+    };
+    const submit = () => {
+      const v = collect();
+      const missing = fields.find((f) => f.required && !String(v[f.name]).trim());
+      if (missing) { back.querySelector('#mf' + fields.indexOf(missing)).focus(); return; }
+      close(v);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(null); }
+      if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); e.stopPropagation(); submit(); }
+    };
+    back.addEventListener('click', (e) => {
+      if (e.target === back) close(null);
+      const r = e.target.dataset && e.target.dataset.r;
+      if (r === '0') close(null);
+      if (r === '1') submit();
+    });
+    document.addEventListener('keydown', onKey, true);
+    $('#modal-root').appendChild(back);
+    const first = back.querySelector('input[type=text], textarea, select');
+    (first || back.querySelector('.primary')).focus();
+    if (first && first.select) first.select();
+  });
+}
+const confirmBox = (title, message, ok = 'Continuar', danger = false) => modal({ title, message, ok, danger }).then((v) => v !== null);
+
+function showMenu(e, items) {
+  e.preventDefault();
+  const m = $('#ctx-menu');
+  m.innerHTML = '';
+  items.filter(Boolean).forEach((it) => {
+    const d = document.createElement('div');
+    if (it === '-') d.className = 'sep';
+    else if (it.header) { d.className = 'mh'; d.textContent = it.header; }
+    else {
+      d.className = 'mi' + (it.danger ? ' danger' : '') + (it.disabled ? ' disabled' : '');
+      d.textContent = it.label;
+      d.onclick = () => { hideMenu(); it.action(); };
+    }
+    m.appendChild(d);
+  });
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + 'px';
+}
+function hideMenu() { $('#ctx-menu').hidden = true; }
+document.addEventListener('mousedown', (e) => { if (!e.target.closest('#ctx-menu')) hideMenu(); });
+window.addEventListener('blur', hideMenu);
+
+function setBusy(label) {
+  S.busy += label ? 1 : -1;
+  if (S.busy < 0) S.busy = 0;
+  $('#busy').hidden = S.busy === 0;
+  if (label) $('#busy-label').textContent = label;
+}
+
+// Ejecuta una operación git que modifica el repo y luego refresca
+async function op(label, args, { refresh = true, ok, quiet = false } = {}) {
+  setBusy(label);
+  let r;
+  try { r = await bridge.git(args); } finally { setBusy(null); }
+  if (!r.ok && !quiet) toast(cleanErr(r.stderr || r.stdout), 'error');
+  else if (r.ok && ok) toast(ok, 'ok');
+  if (refresh) await loadAll();
+  return r;
+}
+
+// ============================================================ abrir repo
+async function openResult(res) {
+  if (!res || res.canceled) return;
+  if (!res.ok) { toast(res.error || 'No se pudo abrir', 'error'); return; }
+  S.repo = res.path; S.repoName = res.name;
+  S.selected = null; S.compare = null; S.view = { kind: null }; S.logLimit = LOG_STEP;
+  S.draft = { summary: '', desc: '', amend: false };
+  closeDiff();
+  $('#welcome').hidden = true;
+  $('#repo-name').textContent = res.name;
+  $('#repo-name').title = res.path;
+  localStorage.setItem('lastRepo', res.path);
+  $('#graph-scroll').scrollTop = 0;
+  await loadAll();
+  backgroundFetch();
+}
+
+// Al abrir: fetch --prune silencioso para que desaparezcan las ramas borradas en el servidor
+async function backgroundFetch() {
+  if (!S.remotes.length) return;
+  const repo = S.repo;
+  const r = await bridge.git(['fetch', '--all', '--prune', '--quiet']);
+  if (r.ok && S.repo === repo) loadAll();
+}
+
+async function showWelcome() {
+  $('#welcome').hidden = false;
+  const list = await bridge.recent();
+  $('#recent-list').innerHTML = list.length
+    ? list.map((p) => `<div class="recent" data-path="${esc(p)}"><b>${esc(p.split('/').pop())}</b><span class="p">${esc(p)}</span></div>`).join('')
+    : '<div class="empty-note">Todavía no has abierto ningún repositorio.</div>';
+}
+$('#recent-list').addEventListener('click', async (e) => {
+  const el = e.target.closest('.recent');
+  if (el) openResult(await bridge.openRepo(el.dataset.path));
+});
+$('#w-open').onclick = async () => openResult(await bridge.openDialog());
+$('#w-init').onclick = async () => openResult(await bridge.initRepo());
+$('#w-clone').onclick = cloneRepo;
+$('#btn-repo').onclick = async (e) => {
+  const list = await bridge.recent();
+  showMenu(e, [
+    { label: 'Abrir repositorio…', action: async () => openResult(await bridge.openDialog()) },
+    { label: 'Clonar…', action: cloneRepo },
+    { label: 'Nuevo repositorio…', action: async () => openResult(await bridge.initRepo()) },
+    S.repo && { label: 'Mostrar en Finder', action: () => bridge.reveal() },
+    list.length > 0 && '-',
+    list.length > 0 && { header: 'Recientes' },
+    ...list.filter((p) => p !== S.repo).slice(0, 8).map((p) => ({ label: p.split('/').pop() + '  —  ' + p, action: async () => openResult(await bridge.openRepo(p)) })),
+  ]);
+};
+$('#btn-branch-pill').onclick = (e) => {
+  if (!S.repo) return;
+  showMenu(e, [
+    { header: 'Cambiar a rama' },
+    ...S.branches.slice(0, 30).map((b) => ({ label: (b.current ? '✓ ' : '   ') + b.name, action: () => checkoutBranch(b.name) })),
+    '-',
+    { label: 'Nueva rama…', action: () => createBranch(S.headHash) },
+    { label: 'Limpiar ramas fusionadas…', action: cleanupBranches },
+  ]);
+};
+
+async function cloneRepo() {
+  const v = await modal({ title: 'Clonar repositorio', fields: [{ name: 'url', label: 'URL (https o ssh)', placeholder: 'git@github.com:usuario/repo.git', required: true }], ok: 'Elegir carpeta y clonar' });
+  if (!v) return;
+  setBusy('Clonando…');
+  const res = await bridge.clone(v.url.trim());
+  setBusy(null);
+  openResult(res);
+}
+
+// ============================================================ carga de datos
+function parseRefs(out) {
+  S.branches = []; S.remoteBranches = []; S.tags = [];
+  S.refsByHash = new Map();
+  const add = (hash, ref) => { if (!S.refsByHash.has(hash)) S.refsByHash.set(hash, []); S.refsByHash.get(hash).push(ref); };
+  for (const line of out.split('\n')) {
+    if (!line) continue;
+    const [ref, obj, peeled, upstream, track, headMark] = line.split('\x1f');
+    const hash = peeled || obj;
+    if (ref.startsWith('refs/heads/')) {
+      const name = ref.slice(11);
+      const b = { name, hash, upstream, track, current: headMark === '*' };
+      S.branches.push(b);
+      add(hash, { type: 'head', name, current: b.current });
+    } else if (ref.startsWith('refs/remotes/')) {
+      const name = ref.slice(13);
+      if (name.endsWith('/HEAD')) continue;
+      S.remoteBranches.push({ name, hash, remote: name.split('/')[0] });
+      add(hash, { type: 'remote', name });
+    } else if (ref.startsWith('refs/tags/')) {
+      const name = ref.slice(10);
+      S.tags.push({ name, hash });
+      add(hash, { type: 'tag', name });
+    }
+  }
+  S.tags.sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
+}
+
+function parseStatus(out) {
+  const parts = out.split('\0');
+  const staged = [], unstaged = [];
+  let conflicts = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (!p || p.length < 4) continue;
+    const x = p[0], y = p[1], path = p.slice(3);
+    let orig = null;
+    if (x === 'R' || x === 'C') orig = parts[++i];
+    if (x === '?') { unstaged.push({ path, code: '?', untracked: true }); continue; }
+    if (x === '!') continue;
+    if (x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')) {
+      unstaged.push({ path, code: 'U', conflict: true }); conflicts++; continue;
+    }
+    if (x !== ' ') staged.push({ path, orig, code: x });
+    if (y !== ' ') unstaged.push({ path, code: y });
+  }
+  return { staged, unstaged, conflicts };
+}
+
+function parseLog(out) {
+  return out.split('\x1e').map((s) => s.replace(/^\n/, '')).filter(Boolean).map((rec) => {
+    const [hash, parents, author, email, at, subject] = rec.split('\x1f');
+    return { hash, parents: parents ? parents.split(' ') : [], author, email, time: +at, subject: subject || '' };
+  });
+}
+
+function parseNameStatus(out) {
+  const t = out.split('\0');
+  const files = [];
+  for (let i = 0; i < t.length; i++) {
+    const st = t[i];
+    if (!st) continue;
+    const code = st[0];
+    if (code === 'R' || code === 'C') { files.push({ code, orig: t[i + 1], path: t[i + 2] }); i += 2; }
+    else { files.push({ code, path: t[i + 1] }); i += 1; }
+  }
+  return files;
+}
+
+let loading = null;
+async function loadAll() {
+  if (!S.repo) return;
+  if (loading) { loading.again = true; return loading.promise; }
+  loading = { again: false };
+  loading.promise = (async () => {
+    do {
+      loading.again = false;
+      await loadOnce();
+    } while (loading.again);
+  })();
+  try { await loading.promise; } finally { loading = null; }
+}
+
+async function loadOnce() {
+  const g = (args) => bridge.git(args);
+  const [headR, shaR, refsR, stashR, statusR, remotesR, state] = await Promise.all([
+    g(['symbolic-ref', '--short', '-q', 'HEAD']),
+    g(['rev-parse', '--verify', '-q', 'HEAD']),
+    g(['for-each-ref', '--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)', 'refs/heads', 'refs/remotes', 'refs/tags']),
+    g(['stash', 'list', '--format=%gd%x1f%H%x1f%s']),
+    g(['status', '--porcelain=v1', '-z', '-uall']),
+    g(['remote']),
+    bridge.repoState(),
+  ]);
+  S.headHash = shaR.ok ? shaR.stdout.trim() : null;
+  S.headBranch = headR.ok && headR.stdout.trim() ? headR.stdout.trim() : null;
+  parseRefs(refsR.stdout);
+  S.stashes = stashR.stdout.split('\n').filter(Boolean).map((l) => { const [ref, hash, subject] = l.split('\x1f'); return { ref, hash, subject }; });
+  S.status = parseStatus(statusR.stdout);
+  S.remotes = remotesR.stdout.split('\n').filter(Boolean);
+  S.repoState = state;
+
+  let commits = [];
+  if (S.headHash || S.branches.length || S.remoteBranches.length) {
+    const logR = await g(['log', '--branches', '--remotes', '--tags', ...(S.headHash ? ['HEAD'] : []), '--date-order',
+      `--max-count=${S.logLimit + 1}`, '--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1e']);
+    commits = parseLog(logR.stdout);
+    S.hasMore = commits.length > S.logLimit;
+    if (S.hasMore) commits.length = S.logLimit;
+  }
+  const nChanges = S.status.staged.length + S.status.unstaged.length;
+  if (nChanges) commits.unshift({ hash: 'WIP', wip: true, parents: S.headHash ? [S.headHash] : [], subject: '', author: '', email: '', time: Date.now() / 1000 });
+  S.commits = commits;
+  S.indexByHash = new Map(commits.map((c, i) => [c.hash, i]));
+  S.layout = Graph.computeLayout(commits);
+  S.loadingMore = false;
+  renderAll();
+}
+
+// ============================================================ render general
+function renderAll() {
+  $('#current-branch').textContent = S.headBranch || (S.headHash ? `HEAD (${shortSha(S.headHash)})` : '—');
+  renderBanner();
+  renderSidebar();
+  renderGraph();
+  updateSearch(false);
+  // detalle
+  const v = S.view;
+  if (v.kind === 'wip') {
+    if (S.indexByHash.has('WIP')) showWip(); else select(S.headHash);
+  } else if (v.kind === 'commit' && S.indexByHash.has(v.hash)) {
+    // nada que recargar: el commit es inmutable
+  } else if (v.kind === 'compare' || v.kind === 'stash') {
+    // se mantiene
+  } else {
+    select(S.indexByHash.has('WIP') ? 'WIP' : S.headHash);
+  }
+}
+
+function renderBanner() {
+  const b = $('#banner');
+  const st = S.repoState;
+  if (!st) { b.hidden = true; return; }
+  const names = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-pick', revert: 'Revert' };
+  const c = S.status.conflicts;
+  const hint = c ? `${c} archivo(s) con conflicto. Resuélvelos, prepáralos (stage) y ` : 'Sin conflictos pendientes: ';
+  const cont = st === 'merge' ? 'haz commit para terminar.' : 'pulsa Continuar.';
+  b.innerHTML = `<span>⚠️ <b>${names[st]} en progreso.</b> ${esc(hint + cont)}</span><span class="grow"></span>
+    ${st !== 'merge' ? '<button data-b="continue">Continuar</button>' : ''}<button data-b="abort">Abortar ${esc(names[st].toLowerCase())}</button>`;
+  b.hidden = false;
+}
+$('#banner').addEventListener('click', async (e) => {
+  const a = e.target.dataset.b;
+  if (!a) return;
+  const st = S.repoState;
+  if (a === 'abort' && await confirmBox(`Abortar ${st}`, 'Se descartará la operación en curso y volverás al estado anterior.', 'Abortar', true)) op('Abortando…', [st, '--abort']);
+  if (a === 'continue') op('Continuando…', [st, '--continue']);
+});
+
+// ============================================================ sidebar
+function trackBadge(track) {
+  if (!track) return '';
+  if (track.includes('gone')) return '<span class="track"><span class="gone">✕ remoto</span></span>';
+  const a = /ahead (\d+)/.exec(track), b = /behind (\d+)/.exec(track);
+  return `<span class="track">${a ? `<span class="up">↑${a[1]}</span>` : ''}${b ? `<span class="down">↓${b[1]}</span>` : ''}</span>`;
+}
+
+function sbSection(key, title, count, inner) {
+  const col = S.collapsed[key] ? ' collapsed' : '';
+  const clean = key === 'local' ? '<button class="sb-clean" data-clean="1" title="Limpiar ramas ya fusionadas o borradas en el remoto">Limpiar</button>' : '';
+  return `<div class="sb-section${col}" data-key="${key}"><div class="sb-section-head"><span class="chev">▾</span>${title}${clean}<span class="count">${count}</span></div><div class="sb-items">${inner}</div></div>`;
+}
+function sbItem({ kind, name, hash, icon, extra = '', cls = '', label }) {
+  const active = hash && hash === S.selected ? ' active' : '';
+  return `<div class="sb-item ${cls}${active}" data-kind="${kind}" data-name="${esc(name)}" data-hash="${esc(hash || '')}" title="${esc(name)}"><span class="ico">${icon}</span><span class="name">${esc(label || name)}</span>${extra}</div>`;
+}
+
+function renderSidebar() {
+  const f = S.refFilter.toLowerCase();
+  const m = (n) => !f || n.toLowerCase().includes(f);
+  const empty = (t) => `<div class="sb-empty">${t}</div>`;
+
+  const locals = S.branches.filter((b) => m(b.name));
+  let html = sbSection('local', 'Local', locals.length,
+    locals.map((b) => sbItem({ kind: 'branch', name: b.name, hash: b.hash, icon: b.current ? '●' : '⎇', extra: trackBadge(b.track), cls: b.current ? 'current' : '' })).join('') || empty('Sin ramas'));
+
+  const remotes = S.remoteBranches.filter((b) => m(b.name));
+  let rhtml = '';
+  for (const r of S.remotes) {
+    const items = remotes.filter((b) => b.remote === r);
+    rhtml += `<div class="sb-sub">☁ ${esc(r)}</div>` + (items.map((b) => sbItem({ kind: 'remote', name: b.name, hash: b.hash, icon: '⎇', label: b.name.slice(r.length + 1) })).join('') || empty('Sin ramas (haz fetch)'));
+  }
+  html += sbSection('remote', 'Remotos', remotes.length, rhtml || empty('Sin remotos'));
+
+  const tags = S.tags.filter((t) => m(t.name));
+  html += sbSection('tags', 'Tags', tags.length, tags.map((t) => sbItem({ kind: 'tag', name: t.name, hash: t.hash, icon: '🏷' })).join('') || empty('Sin tags'));
+
+  const stashes = S.stashes.filter((s) => m(s.subject));
+  html += sbSection('stash', 'Stashes', stashes.length, stashes.map((s) => sbItem({ kind: 'stash', name: s.ref, hash: s.hash, icon: '⇣', label: s.subject })).join('') || empty('Sin stashes'));
+  $('#refs').innerHTML = html;
+}
+
+$('#ref-filter').addEventListener('input', (e) => { S.refFilter = e.target.value; renderSidebar(); });
+$('#refs').addEventListener('click', (e) => {
+  if (e.target.dataset.clean) { cleanupBranches(); return; }
+  const head = e.target.closest('.sb-section-head');
+  if (head) {
+    const key = head.parentElement.dataset.key;
+    S.collapsed[key] = !S.collapsed[key];
+    localStorage.setItem('collapsed', JSON.stringify(S.collapsed));
+    head.parentElement.classList.toggle('collapsed');
+    return;
+  }
+  const it = e.target.closest('.sb-item');
+  if (!it) return;
+  if (it.dataset.kind === 'stash') { showStash(it.dataset.name, it.dataset.hash); return; }
+  select(it.dataset.hash, true);
+});
+$('#refs').addEventListener('dblclick', (e) => {
+  const it = e.target.closest('.sb-item');
+  if (!it) return;
+  const { kind, name } = it.dataset;
+  if (kind === 'branch') checkoutBranch(name);
+  else if (kind === 'remote') checkoutRemote(name);
+  else if (kind === 'tag') checkoutCommit(name);
+});
+$('#refs').addEventListener('contextmenu', (e) => {
+  const it = e.target.closest('.sb-item');
+  if (!it) return;
+  const { kind, name, hash } = it.dataset;
+  const cur = S.headBranch;
+  if (kind === 'branch') {
+    const b = S.branches.find((x) => x.name === name);
+    showMenu(e, [
+      { header: name },
+      { label: 'Checkout', action: () => checkoutBranch(name), disabled: b.current },
+      cur && !b.current && { label: `Merge «${name}» en «${cur}»`, action: () => mergeRef(name) },
+      cur && !b.current && { label: `Rebase «${cur}» sobre «${name}»`, action: () => rebaseOnto(name) },
+      '-',
+      { label: 'Push', action: () => pushBranch(name) },
+      b.upstream && { label: `Pull (fast-forward) desde ${b.upstream}`, action: () => b.current ? pull() : op('Actualizando…', ['fetch', b.upstream.split('/')[0], `${b.upstream.split('/').slice(1).join('/')}:${name}`]) },
+      '-',
+      { label: 'Nueva rama desde aquí…', action: () => createBranch(name) },
+      { label: 'Crear tag aquí…', action: () => createTag(hash) },
+      { label: 'Renombrar…', action: () => renameBranch(name) },
+      { label: 'Comparar con HEAD', action: () => startCompare(name, 'HEAD'), disabled: b.current },
+      { label: 'Copiar nombre', action: () => bridge.copy(name) },
+      '-',
+      { label: 'Eliminar rama…', danger: true, action: () => deleteBranch(name), disabled: b.current },
+    ]);
+  } else if (kind === 'remote') {
+    showMenu(e, [
+      { header: name },
+      { label: 'Checkout (crear rama local)', action: () => checkoutRemote(name) },
+      cur && { label: `Merge en «${cur}»`, action: () => mergeRef(name) },
+      cur && { label: `Rebase «${cur}» sobre esta`, action: () => rebaseOnto(name) },
+      { label: 'Comparar con HEAD', action: () => startCompare(name, 'HEAD') },
+      { label: 'Copiar nombre', action: () => bridge.copy(name) },
+      '-',
+      { label: 'Eliminar rama remota…', danger: true, action: () => deleteRemoteBranch(name) },
+    ]);
+  } else if (kind === 'tag') {
+    showMenu(e, [
+      { header: name },
+      { label: 'Checkout (HEAD desacoplado)', action: () => checkoutCommit(name) },
+      { label: 'Nueva rama desde este tag…', action: () => createBranch(name) },
+      { label: 'Push tag', action: () => pushTag(name), disabled: !S.remotes.length },
+      { label: 'Comparar con HEAD', action: () => startCompare(name, 'HEAD') },
+      { label: 'Copiar nombre', action: () => bridge.copy(name) },
+      '-',
+      { label: 'Eliminar tag local', danger: true, action: async () => { if (await confirmBox('Eliminar tag', `¿Eliminar el tag «${name}»?`, 'Eliminar', true)) op('Eliminando…', ['tag', '-d', name]); } },
+    ]);
+  } else if (kind === 'stash') {
+    showMenu(e, [
+      { header: name },
+      { label: 'Aplicar', action: () => op('Aplicando stash…', ['stash', 'apply', name]) },
+      { label: 'Pop (aplicar y eliminar)', action: () => op('Aplicando stash…', ['stash', 'pop', name]) },
+      '-',
+      { label: 'Eliminar stash…', danger: true, action: async () => { if (await confirmBox('Eliminar stash', `¿Eliminar ${name}? No se puede deshacer.`, 'Eliminar', true)) op('Eliminando…', ['stash', 'drop', name]); } },
+    ]);
+  }
+});
+
+// ============================================================ grafo
+let rafPending = false;
+function renderGraph() {
+  const n = S.commits.length;
+  $('#empty-graph').hidden = n > 0;
+  const lanes = Math.min(S.layout ? S.layout.maxLanes : 1, MAX_LANES);
+  const gw = PAD * 2 + lanes * LANE_W;
+  document.documentElement.style.setProperty('--graph-w', gw + 'px');
+  S.graphW = gw;
+  $('#graph-spacer').style.height = (n * ROW_H + (S.hasMore ? 40 : 0)) + 'px';
+  drawVisible();
+}
+
+function scheduleDraw() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => { rafPending = false; drawVisible(); });
+}
+
+function refPills(hash) {
+  const refs = S.refsByHash.get(hash) || [];
+  const color = laneColor(hash);
+  const out = [];
+  if (hash === S.headHash && !S.headBranch) out.push('<span class="pill detached">HEAD</span>');
+  const sorted = refs.slice().sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || ['head', 'remote', 'tag'].indexOf(a.type) - ['head', 'remote', 'tag'].indexOf(b.type));
+  sorted.slice(0, 3).forEach((r) => {
+    if (r.type === 'tag') out.push(`<span class="pill tag" title="tag ${esc(r.name)}">🏷 ${esc(r.name)}</span>`);
+    else if (r.type === 'remote') out.push(`<span class="pill remote" style="background:${color}" title="${esc(r.name)}">☁ ${esc(r.name)}</span>`);
+    else out.push(`<span class="pill ${r.current ? 'current' : ''}" style="background:${color}" title="rama ${esc(r.name)}">${r.current ? '✓ ' : ''}${esc(r.name)}</span>`);
+  });
+  if (sorted.length > 3) out.push(`<span class="pill more" title="${esc(sorted.slice(3).map((r) => r.name).join(', '))}">+${sorted.length - 3}</span>`);
+  return out.join('');
+}
+
+function drawVisible() {
+  const sc = $('#graph-scroll');
+  const top = sc.scrollTop, h = sc.clientHeight;
+  const n = S.commits.length;
+  const first = Math.max(0, Math.floor(top / ROW_H) - 4);
+  const last = Math.min(n, Math.ceil((top + h) / ROW_H) + 4);
+
+  const matchSet = S.search ? new Set(S.matches) : null;
+  let html = '';
+  for (let i = first; i < last; i++) {
+    const c = S.commits[i];
+    const cls = ['row'];
+    if (c.hash === S.selected) cls.push('sel');
+    if (S.compare && S.compare.includes(c.hash)) cls.push('cmp');
+    if (c.wip) cls.push('wip');
+    if (c.hash === S.headHash) cls.push('head');
+    if (matchSet) cls.push(matchSet.has(i) ? 'match' : 'dim');
+    let msg;
+    if (c.wip) {
+      const st = S.status;
+      msg = `<span class="subj">// WIP</span>${st.staged.length ? `<span class="wip-badge s">✓ ${st.staged.length} preparados</span>` : ''}${st.unstaged.length - st.conflicts ? `<span class="wip-badge u">✎ ${st.unstaged.length - st.conflicts} sin preparar</span>` : ''}${st.conflicts ? `<span class="wip-badge c">⚠ ${st.conflicts} conflictos</span>` : ''}`;
+    } else {
+      msg = refPills(c.hash) + `<span class="subj">${esc(c.subject)}</span>`;
+    }
+    html += `<div class="${cls.join(' ')}" data-i="${i}" style="top:${i * ROW_H}px">
+      <div class="c-msg">${msg}</div>
+      <div class="c-author">${c.wip ? '' : avatar(c.author, c.email) + `<span class="nm">${esc(c.author)}</span>`}</div>
+      <div class="c-date">${c.wip ? '' : fmtDate(c.time)}</div>
+      <div class="c-sha">${c.wip ? '' : shortSha(c.hash)}</div></div>`;
+  }
+  if (S.hasMore && last >= n) html += `<div class="load-more" style="top:${n * ROW_H}px">Cargando más commits…</div>`;
+  $('#rows').innerHTML = html;
+
+  const cv = $('#graph-canvas');
+  const dpr = window.devicePixelRatio || 1;
+  const w = S.graphW || 60;
+  cv.style.top = top + 'px';
+  cv.style.width = w + 'px';
+  cv.style.height = h + 'px';
+  cv.width = Math.ceil(w * dpr);
+  cv.height = Math.ceil(h * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, -top * dpr);
+  ctx.clearRect(0, top, w, h);
+  if (n) Graph.drawGraph(ctx, S.layout, S.commits, first, last, { rowH: ROW_H, laneW: LANE_W, pad: PAD, colors: COLORS, maxLanes: MAX_LANES, headHash: S.headHash });
+
+  if (S.hasMore && !S.loadingMore && top + h > n * ROW_H - 200) {
+    S.loadingMore = true;
+    S.logLimit += LOG_STEP;
+    loadAll();
+  }
+}
+
+$('#graph-scroll').addEventListener('scroll', scheduleDraw);
+window.addEventListener('resize', scheduleDraw);
+
+function rowFromEvent(e) {
+  const r = e.target.closest('.row');
+  return r ? S.commits[+r.dataset.i] : null;
+}
+$('#rows').addEventListener('click', (e) => {
+  const c = rowFromEvent(e);
+  if (!c) return;
+  if ((e.metaKey || e.ctrlKey) && S.selected && S.selected !== c.hash && !c.wip && S.selected !== 'WIP') {
+    startCompare(S.selected, c.hash);
+    return;
+  }
+  select(c.hash);
+});
+$('#rows').addEventListener('contextmenu', (e) => {
+  const c = rowFromEvent(e);
+  if (!c) return;
+  if (c.wip) {
+    showMenu(e, [
+      { label: 'Preparar todo (stage all)', action: () => op('Preparando…', ['add', '-A']) },
+      { label: 'Guardar en stash…', action: stashSave },
+      '-',
+      { label: 'Descartar TODOS los cambios…', danger: true, action: discardAll },
+    ]);
+    return;
+  }
+  const sel = S.selected && S.selected !== c.hash && S.selected !== 'WIP' ? S.selected : null;
+  const branchesHere = (S.refsByHash.get(c.hash) || []).filter((r) => r.type === 'head' && !r.current);
+  showMenu(e, [
+    { header: `${shortSha(c.hash)} · ${c.subject}` },
+    ...branchesHere.map((r) => ({ label: `Checkout «${r.name}»`, action: () => checkoutBranch(r.name) })),
+    { label: 'Checkout de este commit (desacoplado)', action: () => checkoutCommit(c.hash) },
+    { label: 'Crear rama aquí…', action: () => createBranch(c.hash) },
+    { label: 'Crear tag aquí…', action: () => createTag(c.hash) },
+    '-',
+    S.headHash && { label: 'Cherry-pick en la rama actual', action: () => cherryPick(c), disabled: c.hash === S.headHash },
+    S.headHash && { label: 'Revertir este commit', action: () => revertCommit(c) },
+    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — soft`, action: () => resetTo(c.hash, 'soft') },
+    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — mixed`, action: () => resetTo(c.hash, 'mixed') },
+    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — hard…`, danger: true, action: () => resetTo(c.hash, 'hard') },
+    '-',
+    sel && { label: `Comparar con ${shortSha(sel)} (seleccionado)`, action: () => startCompare(sel, c.hash) },
+    { label: 'Comparar con HEAD', action: () => startCompare(c.hash, 'HEAD'), disabled: c.hash === S.headHash },
+    { label: 'Comparar con directorio de trabajo', action: () => startCompare(c.hash, null) },
+    '-',
+    { label: 'Copiar SHA', action: () => bridge.copy(c.hash) },
+    { label: 'Copiar mensaje', action: () => bridge.copy(c.subject) },
+  ]);
+});
+
+function scrollToIndex(i) {
+  const sc = $('#graph-scroll');
+  const y = i * ROW_H;
+  if (y < sc.scrollTop || y + ROW_H > sc.scrollTop + sc.clientHeight) sc.scrollTop = y - sc.clientHeight / 3;
+}
+
+function select(hash, scroll = false) {
+  if (!hash) { $('#detail').innerHTML = ''; return; }
+  S.selected = hash;
+  S.compare = null;
+  closeDiff();
+  const i = S.indexByHash.get(hash);
+  if (scroll && i != null) scrollToIndex(i);
+  scheduleDraw();
+  $('#refs').querySelectorAll('.sb-item').forEach((el) => el.classList.toggle('active', el.dataset.hash === hash));
+  if (hash === 'WIP') showWip();
+  else showCommit(hash);
+}
+
+// Teclado: flechas para moverse, Esc para cerrar diff
+document.addEventListener('keydown', (e) => {
+  if ($('#modal-root').children.length) return;
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (e.key === 'Escape') {
+    hideMenu();
+    if (!$('#diff-view').hidden) { closeDiff(); return; }
+    if (tag === 'INPUT') document.activeElement.blur();
+    return;
+  }
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && $('#diff-view').hidden && S.commits.length) {
+    e.preventDefault();
+    const i = S.indexByHash.get(S.selected) ?? -1;
+    const j = Math.max(0, Math.min(S.commits.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    select(S.commits[j].hash, true);
+  }
+});
+
+// ============================================================ búsqueda
+function updateSearch(jump = true) {
+  const q = S.search.trim().toLowerCase();
+  S.matches = [];
+  if (q) {
+    S.commits.forEach((c, i) => {
+      if (c.wip) return;
+      if (c.subject.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.hash.startsWith(q) || (c.email || '').toLowerCase().includes(q)) S.matches.push(i);
+    });
+  }
+  if (jump) { S.matchPos = -1; }
+  scheduleDraw();
+}
+$('#search').addEventListener('input', (e) => { S.search = e.target.value; updateSearch(); });
+$('#search').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !S.matches.length) return;
+  S.matchPos = (S.matchPos + (e.shiftKey ? -1 : 1) + S.matches.length) % S.matches.length;
+  const i = S.matches[S.matchPos];
+  select(S.commits[i].hash, true);
+});
+
+// ============================================================ detalle: commit
+function fileRow(f, extra = '', attrs = '') {
+  const label = f.orig ? `${fileLabel(f.orig)} → ${fileLabel(f.path)}` : fileLabel(f.path);
+  return `<div class="file" data-path="${esc(f.path)}" data-orig="${esc(f.orig || '')}" ${attrs} title="${esc(f.path)}">
+    <span class="st st-${esc(f.code)}">${f.code === '?' ? '+' : esc(f.code)}</span><span class="fname">${label}</span>${extra}</div>`;
+}
+
+async function showCommit(hash) {
+  S.view = { kind: 'commit', hash };
+  const r = await bridge.git(['show', '-s', '--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%ce%x1f%ct%x1f%B', hash]);
+  if (S.view.hash !== hash) return;
+  if (!r.ok) { $('#detail').innerHTML = `<div class="d-pad">${esc(cleanErr(r.stderr))}</div>`; return; }
+  const [full, parents, an, ae, at, cn, ce, ct, body] = r.stdout.split('\x1f');
+  const ps = parents ? parents.trim().split(' ').filter(Boolean) : [];
+  const parent = ps[0] || null;
+  const fr = parent
+    ? await bridge.git(['diff', '--name-status', '-M', '-z', parent, full])
+    : await bridge.git(['diff-tree', '--root', '-r', '--no-commit-id', '--name-status', '-M', '-z', full]);
+  const nr = parent
+    ? await bridge.git(['diff', '--shortstat', parent, full])
+    : await bridge.git(['diff-tree', '--root', '--shortstat', '--no-commit-id', full]);
+  if (S.view.hash !== hash) return;
+  const files = parseNameStatus(fr.stdout);
+  const msg = (body || '').trim();
+  const nl = msg.indexOf('\n');
+  const subject = nl === -1 ? msg : msg.slice(0, nl);
+  const rest = nl === -1 ? '' : msg.slice(nl + 1).trim();
+  const ins = /(\d+) insertion/.exec(nr.stdout), del = /(\d+) deletion/.exec(nr.stdout);
+  S.view.files = files;
+  S.view.parent = parent;
+
+  $('#detail').innerHTML = `<div class="d-pad">
+      <div class="d-subject">${esc(subject)}</div>
+      ${rest ? `<pre class="d-body">${esc(rest)}</pre>` : ''}
+      <div class="d-meta">${avatar(an, ae)}<div><b>${esc(an)}</b> &lt;${esc(ae)}&gt;<br>${fmtDate(+at)}</div></div>
+      ${cn !== an || ce !== ae ? `<div class="d-kv">Commiteado por ${esc(cn)} · ${fmtDate(+ct)}</div>` : ''}
+      <div class="d-kv">commit <code>${shortSha(full)}</code><button class="mini-btn" data-act="copy" data-v="${full}">Copiar SHA</button></div>
+      <div class="d-kv">${ps.length > 1 ? 'Merge de' : 'Padre'}: ${ps.map((p) => `<span class="link" data-goto="${p}">${shortSha(p)}</span>`).join(' ') || '<i>ninguno (commit raíz)</i>'}</div>
+      <div class="d-refs">${refPills(full)}</div>
+    </div>
+    <div class="d-section">Archivos <span class="stat">${files.length}</span><span class="grow"></span>
+      <span class="stat">${ins ? `<span class="add-c">+${ins[1]}</span> ` : ''}${del ? `<span class="del-c">−${del[1]}</span>` : ''}</span></div>
+    ${ps.length > 1 ? '<div class="empty-note">Cambios respecto al primer padre.</div>' : ''}
+    <div class="files" data-list="commit">${files.map((f) => fileRow(f)).join('') || '<div class="empty-note">Sin cambios de archivos.</div>'}</div>`;
+}
+
+async function showStash(ref, hash) {
+  S.selected = hash; S.compare = null; closeDiff(); scheduleDraw();
+  S.view = { kind: 'stash', hash, ref };
+  const fr = await bridge.git(['diff', '--name-status', '-M', '-z', `${hash}^1`, hash]);
+  const ur = await bridge.git(['show', '--name-only', '--format=', '-z', `${hash}^3`]);
+  const files = parseNameStatus(fr.stdout);
+  const untracked = ur.ok ? ur.stdout.split('\0').filter(Boolean).map((p) => ({ code: '?', path: p })) : [];
+  const st = S.stashes.find((s) => s.ref === ref);
+  S.view.files = files;
+  S.view.parent = `${hash}^1`;
+  S.view.untracked = untracked;
+  $('#detail').innerHTML = `<div class="d-pad"><div class="d-subject">${esc(st ? st.subject : ref)}</div>
+      <div class="d-kv"><code>${esc(ref)}</code></div>
+      <div class="d-kv" style="gap:8px;margin-top:12px">
+        <button class="btn" data-act="stash-apply">Aplicar</button><button class="primary" data-act="stash-pop">Pop</button><button class="btn danger" data-act="stash-drop">Eliminar</button>
+      </div></div>
+    <div class="d-section">Archivos <span class="stat">${files.length}</span></div>
+    <div class="files" data-list="commit">${files.map((f) => fileRow(f)).join('')}</div>
+    ${untracked.length ? `<div class="d-section">No rastreados <span class="stat">${untracked.length}</span></div><div class="files" data-list="stash-untracked">${untracked.map((f) => fileRow(f)).join('')}</div>` : ''}`;
+}
+
+// ============================================================ detalle: WIP
+function showWip() {
+  S.view = { kind: 'wip' };
+  const st = S.status;
+  const unstagedHtml = st.unstaged.map((f) => fileRow(f, `<span class="acts">
+      ${f.conflict ? '<button data-act="resolve" title="Marcar como resuelto (stage)">✓</button>' : '<button data-act="stage" title="Preparar (stage)">+</button>'}
+      <button class="danger" data-act="discard" title="Descartar cambios">⟲</button></span>`, 'data-area="unstaged"')).join('');
+  const stagedHtml = st.staged.map((f) => fileRow(f, '<span class="acts"><button data-act="unstage" title="Quitar de staging">−</button></span>', 'data-area="staged"')).join('');
+  const merging = S.repoState === 'merge';
+  $('#detail').innerHTML = `
+    <div class="d-section" style="border-top:0">Sin preparar <span class="stat">${st.unstaged.length}</span><span class="grow"></span>
+      ${st.unstaged.length ? '<button class="mini-btn" data-act="stage-all">Preparar todo</button>' : ''}</div>
+    <div class="files" data-list="wip">${unstagedHtml || '<div class="empty-note">Nada por preparar.</div>'}</div>
+    <div class="d-section">Preparados <span class="stat">${st.staged.length}</span><span class="grow"></span>
+      ${st.staged.length ? '<button class="mini-btn" data-act="unstage-all">Quitar todo</button>' : ''}</div>
+    <div class="files" data-list="wip">${stagedHtml || '<div class="empty-note">Usa + para preparar archivos.</div>'}</div>
+    <div class="commit-box">
+      <input id="c-summary" type="text" maxlength="200" placeholder="${merging ? 'Resumen (vacío = mensaje de merge por defecto)' : 'Resumen del commit'}" value="${esc(S.draft.summary)}">
+      <textarea id="c-desc" placeholder="Descripción (opcional)">${esc(S.draft.desc)}</textarea>
+      <div class="row2"><label><input type="checkbox" id="c-amend" ${S.draft.amend ? 'checked' : ''} ${S.headHash ? '' : 'disabled'}> Modificar último commit (amend)</label></div>
+      <button class="primary" id="c-commit">${commitLabel()}</button>
+    </div>`;
+  updateCommitBtn();
+}
+function commitLabel() {
+  const n = S.status.staged.length;
+  return S.draft.amend ? 'Amend del último commit' : `Commit de ${n} archivo${n === 1 ? '' : 's'}`;
+}
+function updateCommitBtn() {
+  const b = $('#c-commit');
+  if (!b) return;
+  b.textContent = commitLabel();
+  const merging = S.repoState === 'merge';
+  b.disabled = !(S.draft.amend || (S.status.staged.length && (S.draft.summary.trim() || merging)));
+}
+
+$('#detail').addEventListener('input', (e) => {
+  if (e.target.id === 'c-summary') S.draft.summary = e.target.value;
+  if (e.target.id === 'c-desc') S.draft.desc = e.target.value;
+  if (e.target.id === 'c-amend') {
+    S.draft.amend = e.target.checked;
+    if (S.draft.amend && !S.draft.summary) {
+      bridge.git(['log', '-1', '--format=%B']).then((r) => {
+        const m = r.stdout.trim(); const i = m.indexOf('\n');
+        S.draft.summary = i === -1 ? m : m.slice(0, i);
+        S.draft.desc = i === -1 ? '' : m.slice(i + 1).trim();
+        if ($('#c-summary')) { $('#c-summary').value = S.draft.summary; $('#c-desc').value = S.draft.desc; }
+        updateCommitBtn();
+      });
+    }
+  }
+  updateCommitBtn();
+});
+$('#detail').addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && (e.target.id === 'c-summary' || e.target.id === 'c-desc')) doCommit();
+});
+
+async function doCommit() {
+  const { summary, desc, amend } = S.draft;
+  const merging = S.repoState === 'merge';
+  let args;
+  if (!summary.trim()) {
+    if (amend) args = ['commit', '--amend', '--no-edit'];
+    else if (merging) args = ['commit', '--no-edit'];
+    else { toast('Escribe un resumen para el commit.', 'error'); return; }
+  } else {
+    args = ['commit', '-m', summary.trim() + (desc.trim() ? '\n\n' + desc.trim() : '')];
+    if (amend) args.push('--amend');
+  }
+  if (!amend && !S.status.staged.length) { toast('No hay archivos preparados.', 'error'); return; }
+  const r = await op('Haciendo commit…', args);
+  if (r.ok) {
+    S.draft = { summary: '', desc: '', amend: false };
+    toast(amend ? 'Commit modificado' : 'Commit creado', 'ok');
+    select(S.indexByHash.has('WIP') ? 'WIP' : S.headHash);
+  }
+}
+
+$('#detail').addEventListener('click', async (e) => {
+  if (e.target.id === 'c-commit') { doCommit(); return; }
+  const goto = e.target.dataset.goto;
+  if (goto) {
+    if (S.indexByHash.has(goto)) select(goto, true);
+    else toast('Ese commit no está cargado en el grafo (desplázate para cargar más).');
+    return;
+  }
+  const act = e.target.dataset.act;
+  const fileEl = e.target.closest('.file');
+  if (act) {
+    e.stopPropagation();
+    const path = fileEl && fileEl.dataset.path;
+    const f = fileEl && [...S.status.unstaged, ...S.status.staged].find((x) => x.path === path);
+    switch (act) {
+      case 'copy': bridge.copy(e.target.dataset.v); toast('Copiado', 'ok', 1500); return;
+      case 'stage': case 'resolve': await op('Preparando…', ['add', '--', path]); return;
+      case 'unstage': await unstage([path, ...(f && f.orig ? [f.orig] : [])]); return;
+      case 'discard': discardFile(f); return;
+      case 'stage-all': op('Preparando…', ['add', '-A']); return;
+      case 'unstage-all': unstageAll(); return;
+      case 'stash-apply': op('Aplicando stash…', ['stash', 'apply', S.view.ref]); return;
+      case 'stash-pop': op('Aplicando stash…', ['stash', 'pop', S.view.ref]).then((r) => r.ok && select(S.indexByHash.has('WIP') ? 'WIP' : S.headHash)); return;
+      case 'stash-drop':
+        if (await confirmBox('Eliminar stash', `¿Eliminar ${S.view.ref}? No se puede deshacer.`, 'Eliminar', true)) {
+          await op('Eliminando…', ['stash', 'drop', S.view.ref]); select(S.headHash);
+        }
+        return;
+      case 'cmp-swap': startCompare(S.view.b, S.view.a, S.view.bLabel, S.view.aLabel); return;
+      case 'cmp-exit': select(S.headHash); return;
+    }
+    return;
+  }
+  if (fileEl) {
+    $('#detail').querySelectorAll('.file.active').forEach((x) => x.classList.remove('active'));
+    fileEl.classList.add('active');
+    const list = fileEl.parentElement.dataset.list;
+    const path = fileEl.dataset.path, orig = fileEl.dataset.orig || null;
+    const v = S.view;
+    if (list === 'wip') {
+      const area = fileEl.dataset.area;
+      const f = (area === 'staged' ? S.status.staged : S.status.unstaged).find((x) => x.path === path);
+      openDiff({ kind: area, file: f });
+    } else if (list === 'commit') openDiff({ kind: 'commit', hash: v.hash, parent: v.parent, file: { path, orig } });
+    else if (list === 'stash-untracked') openDiff({ kind: 'stash-untracked', hash: v.hash, file: { path } });
+    else if (list === 'compare') openDiff({ kind: 'compare', a: v.a, b: v.b, aLabel: v.aLabel, bLabel: v.bLabel, file: { path, orig } });
+  }
+});
+
+async function unstage(paths) {
+  if (S.headHash) await op('Quitando de staging…', ['restore', '--staged', '--', ...paths]);
+  else await op('Quitando de staging…', ['rm', '--cached', '-q', '--', ...paths]);
+}
+async function unstageAll() {
+  if (S.headHash) await op('Quitando de staging…', ['reset', '-q']);
+  else await op('Quitando de staging…', ['rm', '--cached', '-r', '-q', '.']);
+}
+async function discardFile(f) {
+  if (!f) return;
+  if (!await confirmBox('Descartar cambios', `Se perderán los cambios de «${f.path}». No se puede deshacer.`, 'Descartar', true)) return;
+  if (f.untracked) await op('Descartando…', ['clean', '-f', '--', f.path]);
+  else if (f.conflict) await op('Descartando…', ['checkout', '--ours', '--', f.path]);
+  else await op('Descartando…', ['restore', '--', f.path]);
+  closeDiff();
+}
+async function discardAll() {
+  if (!await confirmBox('Descartar TODO', 'Se perderán todos los cambios sin commit (incluidos archivos nuevos sin rastrear). No se puede deshacer.', 'Descartar todo', true)) return;
+  await bridge.git(['reset', '--hard', '-q']);
+  await op('Descartando…', ['clean', '-fd']);
+}
+
+// ============================================================ comparación
+async function startCompare(a, b, aLabel, bLabel) {
+  // b === null → directorio de trabajo
+  closeDiff();
+  const label = (ref) => {
+    if (ref === null) return 'Directorio de trabajo';
+    if (/^[0-9a-f]{40}$/.test(ref)) {
+      const refs = S.refsByHash.get(ref);
+      return refs && refs.length ? `${refs[0].name} (${shortSha(ref)})` : shortSha(ref);
+    }
+    return ref;
+  };
+  aLabel = aLabel || label(a); bLabel = bLabel || label(b);
+  const resolve = async (ref) => { if (ref === null) return null; const r = await bridge.git(['rev-parse', '--verify', '-q', ref + '^{commit}']); return r.ok ? r.stdout.trim() : null; };
+  const [ha, hb] = await Promise.all([resolve(a), resolve(b)]);
+  S.compare = [ha, hb].filter(Boolean);
+  S.selected = null;
+  document.querySelectorAll('#refs .sb-item.active').forEach((el) => el.classList.remove('active'));
+  scheduleDraw();
+  S.view = { kind: 'compare', a: ha, b: hb, aLabel, bLabel };
+  const args = ['diff', '--name-status', '-M', '-z', ha];
+  if (hb) args.push(hb);
+  const [fr, nr, ab] = await Promise.all([
+    bridge.git(args),
+    bridge.git(['diff', '--shortstat', ha, ...(hb ? [hb] : [])]),
+    hb ? bridge.git(['rev-list', '--left-right', '--count', `${ha}...${hb}`]) : Promise.resolve({ ok: false }),
+  ]);
+  const files = parseNameStatus(fr.stdout);
+  const ins = /(\d+) insertion/.exec(nr.stdout), del = /(\d+) deletion/.exec(nr.stdout);
+  const counts = ab.ok ? ab.stdout.trim().split(/\s+/) : null;
+  $('#detail').innerHTML = `<div class="d-pad cmp-head">
+      <div class="d-subject">Comparación</div>
+      <div class="side"><span class="tag-a">A</span><b>${esc(aLabel)}</b></div>
+      <div class="side"><span class="tag-b">B</span><b>${esc(bLabel)}</b></div>
+      ${counts ? `<div class="d-kv">A tiene ${counts[0]} commit(s) que B no tiene · B tiene ${counts[1]} que A no tiene</div>` : ''}
+      <div class="d-kv" style="gap:8px">${hb ? '<button class="mini-btn" data-act="cmp-swap">⇄ Invertir</button>' : ''}<button class="mini-btn" data-act="cmp-exit">Salir de la comparación</button></div>
+    </div>
+    <div class="d-section">Archivos distintos <span class="stat">${files.length}</span><span class="grow"></span>
+      <span class="stat">${ins ? `<span class="add-c">+${ins[1]}</span> ` : ''}${del ? `<span class="del-c">−${del[1]}</span>` : ''}</span></div>
+    <div class="files" data-list="compare">${files.map((f) => fileRow(f)).join('') || '<div class="empty-note">Son idénticos.</div>'}</div>`;
+  toast(`Tip: ${MOD}+clic en otro commit compara contra el seleccionado.`, 'info', 3000);
+}
+
+// ============================================================ visor de diff
+async function openDiff(spec) {
+  S.diff = spec;
+  const f = spec.file;
+  const paths = f.orig ? [f.orig, f.path] : [f.path];
+  let args, sub;
+  switch (spec.kind) {
+    case 'unstaged':
+      if (f.untracked) { args = ['diff', '--no-index', '--', '/dev/null', f.path]; sub = 'Archivo nuevo (sin rastrear)'; }
+      else { args = ['diff', '--', f.path]; sub = f.conflict ? 'Conflicto de merge' : 'Cambios sin preparar'; }
+      break;
+    case 'staged':
+      args = ['diff', '--cached', '-M', '--', ...paths]; sub = 'Cambios preparados (staged)';
+      break;
+    case 'commit':
+      args = spec.parent ? ['diff', '-M', spec.parent, spec.hash, '--', ...paths] : ['show', '--format=', '-M', spec.hash, '--', ...paths];
+      sub = `Commit ${shortSha(spec.hash)}`;
+      break;
+    case 'stash-untracked':
+      args = ['show', '--format=', `${spec.hash}^3`, '--', f.path]; sub = 'Archivo sin rastrear del stash';
+      break;
+    case 'compare':
+      args = ['diff', '-M', spec.a, ...(spec.b ? [spec.b] : []), '--', ...paths];
+      sub = `A: ${spec.aLabel}  →  B: ${spec.bLabel}`;
+      break;
+  }
+  $('#dv-path').textContent = f.orig ? `${f.orig} → ${f.path}` : f.path;
+  $('#dv-sub').textContent = sub;
+  const acts = [];
+  if (spec.kind === 'unstaged') acts.push(`<button class="mini-btn" data-dv="stage">${f.conflict ? 'Marcar resuelto' : 'Preparar archivo'}</button>`, '<button class="mini-btn" data-dv="discard">Descartar</button>');
+  if (spec.kind === 'staged') acts.push('<button class="mini-btn" data-dv="unstage">Quitar de staging</button>');
+  if (spec.kind === 'unstaged' || spec.kind === 'staged') acts.push('<button class="mini-btn" data-dv="reveal">Mostrar en Finder</button>');
+  $('#dv-actions').innerHTML = acts.join('');
+  $('#dv-body').innerHTML = '<div class="dv-msg">Cargando…</div>';
+  $('#diff-view').hidden = false;
+  const r = await bridge.git(args);
+  if (S.diff !== spec) return;
+  if (!r.ok && !r.stdout) { $('#dv-body').innerHTML = `<div class="dv-msg">${esc(cleanErr(r.stderr))}</div>`; return; }
+  spec.parsed = Diff.parseDiff(r.stdout);
+  renderDiff();
+}
+
+function renderDiff() {
+  const d = S.diff && S.diff.parsed;
+  $('#dv-mode').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === S.diffMode));
+  if (!d) return;
+  let html;
+  if (d.binary) html = '<div class="dv-msg">Archivo binario — no se puede mostrar la diferencia.</div>';
+  else if (!d.hunks.length) html = `<div class="dv-msg">Sin cambios de contenido${d.meta.some((m) => /mode|rename|similarity/.test(m)) ? ' (solo cambio de nombre o permisos)' : ''}.</div>`;
+  else html = (S.diffMode === 'split' && !d.combined ? Diff.renderSplit(d) : Diff.renderUnified(d)) +
+    (d.truncated ? '<div class="dv-msg">Diff demasiado grande: se muestra solo una parte.</div>' : '');
+  $('#dv-body').innerHTML = html;
+  $('#dv-sub').textContent = $('#dv-sub').textContent.replace(/ · \+\d+ −\d+$/, '') + (d.hunks.length ? ` · +${d.adds} −${d.dels}` : '');
+}
+
+function closeDiff() {
+  S.diff = null;
+  $('#diff-view').hidden = true;
+  const det = document.getElementById('detail');
+  if (det) det.querySelectorAll('.file.active').forEach((x) => x.classList.remove('active'));
+}
+$('#dv-close').onclick = closeDiff;
+$('#dv-mode').addEventListener('click', (e) => {
+  const m = e.target.dataset.mode;
+  if (!m) return;
+  S.diffMode = m;
+  localStorage.setItem('diffMode', m);
+  renderDiff();
+});
+$('#dv-actions').addEventListener('click', async (e) => {
+  const a = e.target.dataset.dv;
+  if (!a || !S.diff) return;
+  const f = S.diff.file;
+  if (a === 'stage') { await op('Preparando…', ['add', '--', f.path]); closeDiff(); }
+  if (a === 'unstage') { await unstage([f.path, ...(f.orig ? [f.orig] : [])]); closeDiff(); }
+  if (a === 'discard') discardFile(f);
+  if (a === 'reveal') bridge.reveal(f.path);
+});
+
+// ============================================================ acciones git
+async function checkoutBranch(name) {
+  if (name === S.headBranch) return;
+  const r = await op(`Checkout ${name}…`, ['checkout', name], { quiet: true });
+  if (!r.ok) toast(cleanErr(r.stderr) + '\n\nSugerencia: haz commit o stash de tus cambios antes de cambiar de rama.', 'error');
+  else { toast(`Ahora en «${name}»`, 'ok'); select(S.indexByHash.has('WIP') ? 'WIP' : S.headHash, true); }
+}
+async function checkoutRemote(full) {
+  const local = full.split('/').slice(1).join('/');
+  if (S.branches.some((b) => b.name === local)) return checkoutBranch(local);
+  const r = await op(`Checkout ${local}…`, ['checkout', '--track', full]);
+  if (r.ok) toast(`Rama local «${local}» creada siguiendo a ${full}`, 'ok');
+}
+async function checkoutCommit(ref) {
+  if (!await confirmBox('Checkout desacoplado', `HEAD quedará apuntando a ${/^[0-9a-f]{40}$/.test(ref) ? shortSha(ref) : ref} sin rama. Para guardar trabajo nuevo aquí, crea una rama después.`)) return;
+  op('Checkout…', ['checkout', '--detach', ref]);
+}
+async function createBranch(at) {
+  if (!S.headHash && !at) { toast('Haz un primer commit antes de crear ramas.', 'error'); return; }
+  const v = await modal({
+    title: 'Nueva rama',
+    message: at && at !== S.headHash ? `Desde: ${/^[0-9a-f]{40}$/.test(at) ? shortSha(at) : at}` : `Desde: ${S.headBranch || 'HEAD'}`,
+    fields: [{ name: 'name', label: 'Nombre', placeholder: 'feature/mi-cambio', required: true }, { name: 'co', label: 'Cambiar a la nueva rama', type: 'checkbox', value: true }],
+    ok: 'Crear rama',
+  });
+  if (!v) return;
+  const name = v.name.trim().replace(/\s+/g, '-');
+  const args = v.co ? ['checkout', '-b', name, ...(at ? [at] : [])] : ['branch', name, ...(at ? [at] : [])];
+  const r = await op('Creando rama…', args);
+  if (r.ok) toast(`Rama «${name}» creada`, 'ok');
+}
+async function createTag(at) {
+  const v = await modal({
+    title: 'Nuevo tag', message: `En ${shortSha(at)}`,
+    fields: [{ name: 'name', label: 'Nombre', placeholder: 'v1.0.0', required: true }, { name: 'msg', label: 'Mensaje (opcional → tag anotado)', type: 'textarea' }, { name: 'push', label: 'Hacer push del tag al remoto', type: 'checkbox', value: false }],
+    ok: 'Crear tag',
+  });
+  if (!v) return;
+  const name = v.name.trim();
+  const args = v.msg.trim() ? ['tag', '-a', name, '-m', v.msg.trim(), at] : ['tag', name, at];
+  const r = await op('Creando tag…', args);
+  if (r.ok && v.push) pushTag(name);
+  else if (r.ok) toast(`Tag «${name}» creado`, 'ok');
+}
+async function pushTag(name) {
+  const remote = await pickRemote();
+  if (remote) op('Push del tag…', ['push', remote, `refs/tags/${name}`], { ok: `Tag «${name}» enviado a ${remote}` });
+}
+async function renameBranch(name) {
+  const v = await modal({ title: 'Renombrar rama', fields: [{ name: 'name', label: 'Nuevo nombre', value: name, required: true }], ok: 'Renombrar' });
+  if (v && v.name.trim() !== name) op('Renombrando…', ['branch', '-m', name, v.name.trim()]);
+}
+async function deleteBranch(name) {
+  if (!await confirmBox('Eliminar rama', `¿Eliminar la rama local «${name}»?`, 'Eliminar', true)) return;
+  const r = await op('Eliminando…', ['branch', '-d', name], { quiet: true });
+  if (r.ok) { toast(`Rama «${name}» eliminada`, 'ok'); return; }
+  if (/not fully merged/.test(r.stderr)) {
+    if (await confirmBox('La rama no está fusionada', `«${name}» tiene commits que no están en ninguna otra rama. Si la eliminas, podrías perderlos.`, 'Eliminar de todos modos', true)) op('Eliminando…', ['branch', '-D', name]);
+  } else toast(cleanErr(r.stderr), 'error');
+}
+async function deleteRemoteBranch(full) {
+  const [remote, ...rest] = full.split('/');
+  const branch = rest.join('/');
+  if (await confirmBox('Eliminar rama remota', `Se eliminará «${branch}» en el servidor «${remote}». Afecta a todo el equipo.`, 'Eliminar en remoto', true)) {
+    op('Eliminando en remoto…', ['push', remote, '--delete', branch], { ok: `Rama remota ${full} eliminada` });
+  }
+}
+async function mergeRef(ref) {
+  const v = await modal({
+    title: 'Merge', message: `Fusionar «${ref}» dentro de «${S.headBranch}».`,
+    fields: [{ name: 'noff', label: 'Crear siempre commit de merge (--no-ff)', type: 'checkbox', value: false }, { name: 'squash', label: 'Squash (aplastar en cambios preparados, sin commit)', type: 'checkbox', value: false }],
+    ok: 'Hacer merge',
+  });
+  if (!v) return;
+  const args = ['merge', '--no-edit'];
+  if (v.squash) args.push('--squash'); else if (v.noff) args.push('--no-ff');
+  args.push(ref);
+  const r = await op('Merge…', args, { quiet: true });
+  if (r.ok) toast(v.squash ? 'Cambios aplastados y preparados: escribe el mensaje y haz commit.' : `«${ref}» fusionada en «${S.headBranch}»`, 'ok');
+  else if (/CONFLICT|conflict/.test(r.stdout + r.stderr)) { toast('Hay conflictos. Resuélvelos en tu editor, prepáralos y haz commit (o aborta el merge).', 'error'); select('WIP'); }
+  else toast(cleanErr(r.stderr || r.stdout), 'error');
+}
+async function rebaseOnto(ref) {
+  if (!await confirmBox('Rebase', `Se reescribirán los commits de «${S.headBranch}» para colocarlos encima de «${ref}». No lo hagas con commits que ya compartiste, salvo que sepas lo que haces.`, 'Hacer rebase')) return;
+  const r = await op('Rebase…', ['rebase', ref], { quiet: true });
+  if (r.ok) toast('Rebase completado', 'ok');
+  else if (S.repoState === 'rebase') { toast('El rebase se detuvo por conflictos. Resuélvelos, prepáralos y pulsa Continuar.', 'error'); select('WIP'); }
+  else toast(cleanErr(r.stderr || r.stdout), 'error');
+}
+async function cherryPick(c) {
+  const args = ['cherry-pick', ...(c.parents.length > 1 ? ['-m', '1'] : []), c.hash];
+  const r = await op('Cherry-pick…', args, { quiet: true });
+  if (r.ok) toast('Cherry-pick aplicado', 'ok');
+  else if (S.repoState) { toast('Conflictos durante el cherry-pick.', 'error'); select('WIP'); }
+  else toast(cleanErr(r.stderr || r.stdout), 'error');
+}
+async function revertCommit(c) {
+  if (!await confirmBox('Revertir commit', `Se creará un commit nuevo que deshace «${c.subject}».`, 'Revertir')) return;
+  const r = await op('Revert…', ['revert', '--no-edit', ...(c.parents.length > 1 ? ['-m', '1'] : []), c.hash], { quiet: true });
+  if (r.ok) toast('Commit revertido', 'ok');
+  else if (S.repoState) { toast('Conflictos durante el revert.', 'error'); select('WIP'); }
+  else toast(cleanErr(r.stderr || r.stdout), 'error');
+}
+async function resetTo(hash, mode) {
+  const msg = {
+    soft: 'Mueve la rama a este commit. Los cambios posteriores quedan preparados (staged).',
+    mixed: 'Mueve la rama a este commit. Los cambios posteriores quedan en el directorio de trabajo sin preparar.',
+    hard: 'Mueve la rama a este commit y BORRA todos los cambios posteriores y los no guardados. No se puede deshacer fácilmente.',
+  }[mode];
+  if (!await confirmBox(`Reset ${mode}`, msg, `Reset ${mode}`, mode === 'hard')) return;
+  op('Reset…', ['reset', `--${mode}`, hash], { ok: `Reset ${mode} a ${shortSha(hash)}` });
+}
+
+const PROTECTED_BRANCHES = ['main', 'master', 'develop', 'dev'];
+async function cleanupBranches() {
+  if (!S.headBranch) { toast('Cambia a una rama (por ejemplo master) antes de limpiar.', 'error'); return; }
+  if (S.remotes.length) {
+    setBusy('Actualizando remotos…');
+    await bridge.git(['fetch', '--all', '--prune', '--quiet']);
+    setBusy(null);
+    await loadAll();
+  }
+  const r = await bridge.git(['branch', '--merged', 'HEAD', '--format=%(refname:short)']);
+  const merged = new Set(r.stdout.split('\n').filter(Boolean));
+  const cands = S.branches.filter((b) => !b.current && !PROTECTED_BRANCHES.includes(b.name) &&
+    (merged.has(b.name) || (b.track || '').includes('gone')));
+  if (!cands.length) { toast(`No hay ramas locales fusionadas en «${S.headBranch}» ni borradas en el remoto.`, 'ok'); return; }
+  const v = await modal({
+    title: 'Limpiar ramas locales',
+    message: `Las ramas marcadas se eliminarán de tu Mac (no del servidor). Los commits fusionados siguen en el historial de «${S.headBranch}».`,
+    fields: cands.map((b, i) => ({
+      name: 'b' + i, type: 'checkbox', value: merged.has(b.name),
+      label: merged.has(b.name) ? `${b.name} — ya fusionada en ${S.headBranch}` : `${b.name} — borrada en el remoto, con commits que no están en ${S.headBranch}`,
+    })),
+    ok: 'Eliminar seleccionadas', danger: true,
+  });
+  if (!v) return;
+  const chosen = cands.filter((_, i) => v['b' + i]);
+  if (!chosen.length) return;
+  setBusy('Eliminando ramas…');
+  const errors = [];
+  for (const b of chosen) {
+    const res = await bridge.git(['branch', merged.has(b.name) ? '-d' : '-D', b.name]);
+    if (!res.ok) errors.push(`${b.name}: ${cleanErr(res.stderr)}`);
+  }
+  setBusy(null);
+  await loadAll();
+  const n = chosen.length - errors.length;
+  if (n) toast(`${n} rama${n === 1 ? '' : 's'} eliminada${n === 1 ? '' : 's'}`, 'ok');
+  if (errors.length) toast(errors.join('\n'), 'error');
+}
+
+async function pickRemote() {
+  if (!S.remotes.length) { toast('Este repositorio no tiene remotos configurados.', 'error'); return null; }
+  if (S.remotes.length === 1) return S.remotes[0];
+  const v = await modal({ title: 'Elegir remoto', fields: [{ name: 'r', label: 'Remoto', type: 'select', options: S.remotes, value: S.remotes.includes('origin') ? 'origin' : S.remotes[0] }], ok: 'Continuar' });
+  return v ? v.r : null;
+}
+async function fetchAll() {
+  if (!S.remotes.length) { toast('No hay remotos configurados.', 'error'); return; }
+  op('Fetch…', ['fetch', '--all', '--prune', '--tags'], { ok: 'Fetch completado' });
+}
+async function pull() {
+  if (!S.headBranch) { toast('HEAD está desacoplado: cambia a una rama para hacer pull.', 'error'); return; }
+  const b = S.branches.find((x) => x.current);
+  if (!b || !b.upstream) { toast(`«${S.headBranch}» no sigue a ninguna rama remota. Haz push primero para configurarla.`, 'error'); return; }
+  const r = await op('Pull…', ['pull', '--no-rebase', '--no-edit'], { quiet: true });
+  if (r.ok) toast(/Already up to date|Ya está actualizado/.test(r.stdout) ? 'Ya estás al día' : 'Pull completado', 'ok');
+  else if (S.repoState === 'merge') { toast('El pull generó conflictos. Resuélvelos y haz commit.', 'error'); select('WIP'); }
+  else toast(cleanErr(r.stderr || r.stdout), 'error');
+}
+async function pushBranch(name) {
+  const b = S.branches.find((x) => x.name === name);
+  if (b && b.upstream && !b.track.includes('gone')) {
+    const [remote, ...rest] = b.upstream.split('/');
+    const r = await op('Push…', ['push', remote, `${name}:${rest.join('/')}`], { quiet: true });
+    if (r.ok) toast(`Push de «${name}» completado`, 'ok');
+    else if (/rejected|non-fast-forward|fetch first/.test(r.stderr)) {
+      if (await confirmBox('Push rechazado', 'El remoto tiene commits que tú no tienes. Lo normal es hacer Pull primero.\n\n¿Forzar el push? (sobrescribe el remoto con --force-with-lease)', 'Forzar push', true)) {
+        op('Push forzado…', ['push', '--force-with-lease', remote, `${name}:${rest.join('/')}`], { ok: 'Push forzado completado' });
+      }
+    } else toast(cleanErr(r.stderr), 'error');
+  } else {
+    const remote = await pickRemote();
+    if (remote) op('Push…', ['push', '-u', remote, name], { ok: `«${name}» publicada en ${remote}` });
+  }
+}
+function push() {
+  if (!S.headBranch) { toast('HEAD está desacoplado: cambia a una rama para hacer push.', 'error'); return; }
+  pushBranch(S.headBranch);
+}
+async function stashSave() {
+  if (!S.status.staged.length && !S.status.unstaged.length) { toast('No hay cambios que guardar.'); return; }
+  const v = await modal({ title: 'Guardar en stash', fields: [{ name: 'msg', label: 'Descripción (opcional)', placeholder: 'WIP: …' }, { name: 'u', label: 'Incluir archivos sin rastrear', type: 'checkbox', value: true }], ok: 'Guardar' });
+  if (!v) return;
+  const args = ['stash', 'push'];
+  if (v.u) args.push('-u');
+  if (v.msg.trim()) args.push('-m', v.msg.trim());
+  op('Guardando stash…', args, { ok: 'Cambios guardados en stash' });
+}
+function stashPop() {
+  if (!S.stashes.length) { toast('No hay stashes.'); return; }
+  op('Aplicando stash…', ['stash', 'pop'], { ok: 'Stash aplicado' });
+}
+
+// ============================================================ toolbar y menú
+const commands = {
+  open: async () => openResult(await bridge.openDialog()),
+  clone: cloneRepo,
+  refresh: () => loadAll(),
+  fetch: fetchAll,
+  pull,
+  push,
+  branch: () => createBranch(S.selected && S.selected !== 'WIP' ? S.selected : null),
+  stash: stashSave,
+  pop: stashPop,
+  search: () => $('#search').focus(),
+  reveal: () => bridge.reveal(),
+  focus: () => { if (S.repo && !S.busy && !$('#modal-root').children.length) loadAll(); },
+};
+document.querySelectorAll('[data-cmd]').forEach((b) => { b.onclick = () => { if (S.repo) commands[b.dataset.cmd](); }; });
+bridge.onMenu((cmd) => {
+  if (!S.repo && !['open', 'clone'].includes(cmd)) return;
+  if (commands[cmd]) commands[cmd]();
+});
+
+// ============================================================ paneles redimensionables
+document.querySelectorAll('.resizer').forEach((rz) => {
+  rz.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const target = rz.dataset.target;
+    const el = document.getElementById(target);
+    const startX = e.clientX, startW = el.getBoundingClientRect().width;
+    rz.classList.add('active');
+    const move = (ev) => {
+      const dx = ev.clientX - startX;
+      const w = Math.max(180, Math.min(700, target === 'sidebar' ? startW + dx : startW - dx));
+      document.documentElement.style.setProperty(target === 'sidebar' ? '--sidebar-w' : '--detail-w', w + 'px');
+      scheduleDraw();
+    };
+    const up = () => { rz.classList.remove('active'); removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
+  });
+});
+
+// ============================================================ inicio
+(async function init() {
+  const last = localStorage.getItem('lastRepo');
+  if (last) {
+    const res = await bridge.openRepo(last);
+    if (res.ok) { openResult(res); return; }
+  }
+  showWelcome();
+})();

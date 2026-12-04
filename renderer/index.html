@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+  <title>GitPusky</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="toolbar">
+    <div class="tb-left">
+      <button class="tb-repo" id="btn-repo" title="Abrir otro repositorio">
+        <span class="tb-label">Repositorio</span>
+        <span id="repo-name">—</span>
+      </button>
+      <button class="tb-repo" id="btn-branch-pill" title="Rama actual">
+        <span class="tb-label">Rama</span>
+        <span id="current-branch">—</span>
+      </button>
+    </div>
+    <div class="tb-center">
+      <button class="tb-btn" data-cmd="fetch" title="Fetch (⇧⌘F)"><span class="ico">⟳</span>Fetch</button>
+      <button class="tb-btn" data-cmd="pull" title="Pull (⇧⌘L)"><span class="ico">↓</span>Pull</button>
+      <button class="tb-btn" data-cmd="push" title="Push (⇧⌘P)"><span class="ico">↑</span>Push</button>
+      <span class="tb-sep"></span>
+      <button class="tb-btn" data-cmd="branch" title="Nueva rama (⌘B)"><span class="ico">⎇</span>Rama</button>
+      <button class="tb-btn" data-cmd="stash" title="Guardar cambios en stash"><span class="ico">⇣</span>Stash</button>
+      <button class="tb-btn" data-cmd="pop" title="Aplicar y quitar el último stash"><span class="ico">⇡</span>Pop</button>
+    </div>
+    <div class="tb-right">
+      <span id="busy" hidden><span class="spinner"></span><span id="busy-label"></span></span>
+      <button class="tb-btn" data-cmd="refresh" title="Actualizar (⌘R)"><span class="ico">↻</span></button>
+    </div>
+  </header>
+
+  <div id="main">
+    <aside id="sidebar">
+      <div class="sb-filter"><input id="ref-filter" type="search" placeholder="Filtrar ramas y tags…" spellcheck="false"></div>
+      <div id="refs"></div>
+    </aside>
+    <div class="resizer" data-target="sidebar"></div>
+
+    <section id="center">
+      <div id="banner" hidden></div>
+      <div id="graph-header">
+        <div class="gh-graph">Grafo</div>
+        <div class="c-msg">Mensaje del commit
+          <input id="search" type="search" placeholder="Buscar commit…" title="Mensaje, autor o SHA. Enter = siguiente, ⇧Enter = anterior" spellcheck="false">
+        </div>
+        <div class="c-author">Autor</div>
+        <div class="c-date">Fecha</div>
+        <div class="c-sha">SHA</div>
+      </div>
+      <div id="graph-scroll" tabindex="0">
+        <div id="graph-spacer">
+          <canvas id="graph-canvas"></canvas>
+          <div id="rows"></div>
+        </div>
+      </div>
+      <div id="empty-graph" hidden>Este repositorio todavía no tiene commits.</div>
+
+      <div id="diff-view" hidden>
+        <div class="dv-head">
+          <div class="dv-title">
+            <div id="dv-path"></div>
+            <div id="dv-sub"></div>
+          </div>
+          <div class="dv-actions" id="dv-actions"></div>
+          <div class="seg" id="dv-mode">
+            <button data-mode="split">Dividido</button>
+            <button data-mode="unified">Unificado</button>
+          </div>
+          <button class="icon-btn" id="dv-close" title="Cerrar (Esc)">✕</button>
+        </div>
+        <div id="dv-body"></div>
+      </div>
+    </section>
+
+    <div class="resizer" data-target="detail"></div>
+    <aside id="detail"></aside>
+  </div>
+
+  <div id="welcome" hidden>
+    <div class="welcome-card">
+      <div class="logo">
+        <img src="icon.png" width="120" height="120" alt="">
+        <h1>GitPusky</h1>
+        <p>Cliente Git visual para tu Mac</p>
+      </div>
+      <div class="welcome-actions">
+        <button class="primary" id="w-open">Abrir repositorio…</button>
+        <button class="btn" id="w-clone">Clonar…</button>
+        <button class="btn" id="w-init">Nuevo repositorio…</button>
+      </div>
+      <div class="recent-title">Recientes</div>
+      <div id="recent-list"></div>
+    </div>
+  </div>
+
+  <div id="ctx-menu" hidden></div>
+  <div id="modal-root"></div>
+  <div id="toasts"></div>
+
+  <script src="graph.js"></script>
+  <script src="diff.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

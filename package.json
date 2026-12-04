@@ -1,0 +1,63 @@
+{
+  "name": "gitpusky",
+  "productName": "GitPusky",
+  "version": "1.0.0",
+  "description": "Cliente Git de escritorio para macOS y Windows: grafo de ramas, commits, tags, merges, staging y comparación de archivos.",
+  "main": "main.js",
+  "author": "Carlos",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:dir": "electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.carlos.gitpusky",
+    "productName": "GitPusky",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg"
+      ],
+      "identity": null,
+      "icon": "build/icon.png",
+      "artifactName": "GitPusky-${version}-${arch}.${ext}"
+    },
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "publish": null,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "GitPusky",
+      "artifactName": "GitPusky-Setup-${version}.${ext}"
+    }
+  }
+}

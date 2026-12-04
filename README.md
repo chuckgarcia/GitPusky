@@ -1,0 +1,106 @@
+# GitPusky — cliente Git visual para macOS y Windows
+
+App de escritorio (Electron) al estilo GitKraken: grafo de ramas con commits, merges y tags; staging y commits; gestión de ramas, tags y stashes; y comparación de archivos entre commits, ramas o el directorio de trabajo.
+
+## Requisitos
+
+- **Git**
+  - Mac: viene con las Command Line Tools de Xcode (`xcode-select --install`) o con Homebrew (`brew install git`).
+  - Windows: [Git for Windows](https://git-scm.com/download/win).
+- **Node.js 18 o superior** (solo para desarrollar o compilar): `brew install node` en Mac, o el instalador de [nodejs.org](https://nodejs.org) en Windows.
+
+## Ejecutarla
+
+```bash
+cd ramas
+npm install      # solo la primera vez (descarga Electron)
+npm start
+```
+
+## Crear la app (.dmg) para instalarla en Aplicaciones
+
+```bash
+npm run dist
+```
+
+El `.dmg` queda en `dist/`. Ábrelo y arrastra **GitPusky** a Aplicaciones.
+La app no está firmada con un certificado de Apple. La primera vez, haz **clic derecho → Abrir**.
+Si macOS dice que está "dañada", ejecuta:
+
+```bash
+xattr -cr /Applications/GitPusky.app
+codesign --force --deep -s - /Applications/GitPusky.app
+```
+
+## Instalar en Windows
+
+Descarga `GitPusky-Setup-X.Y.Z.exe` desde la sección **Releases** del repositorio y ejecútalo.
+Como la app no está firmada, Windows mostrará "Windows protegió tu PC": haz clic en **Más información → Ejecutar de todas formas**.
+En Windows los atajos usan **Ctrl** en lugar de ⌘.
+
+## Publicar una versión nueva (GitHub Actions)
+
+Los instaladores de Mac (`.dmg`) y Windows (`.exe`) se generan solos en GitHub con el flujo `.github/workflows/release.yml`:
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+En unos minutos aparece un **Release** con ambos instaladores adjuntos. La versión del instalador se toma del tag.
+Para probar sin publicar, ve a la pestaña **Actions → Release → Run workflow**: los instaladores quedan como artefactos descargables por 14 días.
+
+Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:win`.
+
+## Qué puedes hacer
+
+**Grafo**
+- Ramas en carriles de colores, con commits, merges, ramas locales y remotas (☁) y tags (🏷).
+- La fila **// WIP** de arriba muestra tus cambios sin commit.
+- Busca por mensaje, autor o SHA (⌘F). Enter va al siguiente resultado.
+- Las flechas ↑/↓ recorren los commits. Los commits más viejos se cargan solos al hacer scroll.
+
+**Clic derecho en un commit**
+- Checkout, crear rama o tag aquí, cherry-pick, revert y reset (soft/mixed/hard).
+- Comparar con HEAD o con el directorio de trabajo, y copiar el SHA.
+
+**Barra lateral** (doble clic = checkout, clic derecho = más opciones)
+- Ramas locales: merge, rebase, push/pull, renombrar, eliminar y comparar. Indica ↑ commits por subir y ↓ por bajar.
+- Ramas remotas: checkout con tracking, merge y eliminar en el servidor.
+- Tags: checkout, push y eliminar.
+- Stashes: ver contenido, aplicar, pop y eliminar.
+
+**Cambios y commits** (panel derecho al seleccionar // WIP)
+- Preparar o quitar archivos uno a uno o todos, y descartar cambios.
+- Commit con resumen y descripción, y amend del último commit. ⌘Enter hace el commit.
+- Si un merge, rebase o cherry-pick tiene conflictos, aparece un aviso para **Continuar** o **Abortar**. Los archivos en conflicto se marcan con **U**.
+
+**Comparar archivos**
+- Al hacer clic en cualquier archivo se abre el diff en vista **Dividida** (lado a lado) o **Unificada**, con resaltado de la parte cambiada en cada línea.
+- Para comparar dos commits: selecciona uno y haz **⌘+clic** en otro.
+- Para comparar ramas o tags: clic derecho → "Comparar con HEAD". También puedes invertir A y B.
+
+**Barra superior**
+- Fetch (⇧⌘F), Pull (⇧⌘L), Push (⇧⌘P), nueva rama (⌘B), Stash y Pop. ⌘R actualiza.
+- La app se actualiza sola cuando vuelves a la ventana.
+
+## Autenticación con remotos
+
+GitPusky usa tu `git` instalado, así que aprovecha tu configuración actual:
+- **SSH**: tus llaves en `~/.ssh` y el agente SSH.
+- **HTTPS**: el llavero de macOS (`git config --global credential.helper osxkeychain`), o GitHub CLI (`gh auth setup-git`).
+
+Si un push o pull falla por credenciales, haz uno desde la terminal para que quede guardada la contraseña o el token. Después funcionará desde la app.
+
+## Estructura
+
+```
+main.js            proceso principal: ejecuta git, ventana, menú
+preload.js         puente seguro entre la interfaz y git
+renderer/
+  index.html       estructura de la interfaz
+  styles.css       tema oscuro
+  app.js           lógica de la app (ramas, commits, staging, acciones)
+  graph.js         cálculo de carriles y dibujo del grafo
+  diff.js          lectura y render de diffs
+```
