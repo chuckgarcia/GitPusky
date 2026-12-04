@@ -15,10 +15,9 @@ Se llama así por Pusky, su pug. Habla con Carlos en español.
 
 1. Sube la versión en `package.json`, siguiendo semver: corrección = patch, función nueva = minor.
 2. Agrega la entrada en `CHANGELOG.md`.
-3. Haz el commit y el push a `main`.
-4. Crea y sube el tag con `git tag vX.Y.Z` y `git push origin vX.Y.Z`.
-5. `.github/workflows/release.yml` compila el `.dmg` (macOS arm64) y el `.exe` (Windows x64) y publica el Release.
-6. Confirma que el Release tenga los dos instaladores.
+3. Haz el commit y el push a `main`. No subas tags: desde la sesión de Claude GitHub los rechaza, y no hacen falta.
+4. Al llegar a `main` un `package.json` con una versión sin Release, `.github/workflows/release.yml` compila el `.dmg` (macOS arm64) y el `.exe` (Windows x64), y crea el tag `vX.Y.Z` y el Release.
+5. Confirma con `gh run list` y `gh api repos/chuckgarcia/GitPusky/releases/tags/vX.Y.Z` que el Release tenga los dos instaladores.
 
 Para reinstalar en Mac:
 1. Descargar el `.dmg` del Release y reemplazar la app en Aplicaciones.

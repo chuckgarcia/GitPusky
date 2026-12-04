@@ -40,15 +40,12 @@ En Windows los atajos usan **Ctrl** en lugar de ⌘.
 
 ## Publicar una versión nueva (GitHub Actions)
 
-Los instaladores de Mac (`.dmg`) y Windows (`.exe`) se generan solos en GitHub con el flujo `.github/workflows/release.yml`:
+Los instaladores de Mac (`.dmg`) y Windows (`.exe`) se generan solos en GitHub con el flujo `.github/workflows/release.yml`.
 
-```bash
-git tag v1.1.0
-git push origin v1.1.0
-```
+Para publicar, sube el número de `version` en `package.json` y haz push a `main`. Si esa versión todavía no tiene Release, GitHub compila los dos instaladores y crea el tag `vX.Y.Z` y el **Release** con ambos adjuntos. Si la versión no cambió, no se publica nada.
 
-En unos minutos aparece un **Release** con ambos instaladores adjuntos. La versión del instalador se toma del tag.
-Para probar sin publicar, ve a la pestaña **Actions → Release → Run workflow**: los instaladores quedan como artefactos descargables por 14 días.
+También funciona subir un tag a mano (`git tag v1.2.0 && git push origin v1.2.0`).
+Para probar sin publicar, ve a la pestaña **Actions → Release → Run workflow**: si la versión ya tiene Release, los instaladores quedan como artefactos descargables por 14 días.
 
 Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:win`.
 
