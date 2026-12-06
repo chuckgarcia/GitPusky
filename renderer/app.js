@@ -21,6 +21,7 @@ const S = {
   collapsed: JSON.parse(localStorage.getItem('collapsed') || '{}'),
   refFilter: '', draft: { summary: '', desc: '', amend: false },
   busy: 0,
+  lastFetch: 0, fetching: null,
 };
 
 if (bridge.platform !== 'darwin') {
@@ -150,7 +151,10 @@ function setBusy(label) {
 async function op(label, args, { refresh = true, ok, quiet = false } = {}) {
   setBusy(label);
   let r;
-  try { r = await bridge.git(args); } finally { setBusy(null); }
+  try {
+    if (S.fetching) await S.fetching; // no chocar con una sincronización en segundo plano
+    r = await bridge.git(args);
+  } finally { setBusy(null); }
   if (!r.ok && !quiet) toast(cleanErr(r.stderr || r.stdout), 'error');
   else if (r.ok && ok) toast(ok, 'ok');
   if (refresh) await loadAll();
@@ -171,16 +175,26 @@ async function openResult(res) {
   localStorage.setItem('lastRepo', res.path);
   $('#graph-scroll').scrollTop = 0;
   await loadAll();
-  backgroundFetch();
+  backgroundFetch({ force: true });
 }
 
 // Al abrir: fetch --prune silencioso para que desaparezcan las ramas borradas en el servidor
-async function backgroundFetch() {
-  if (!S.remotes.length) return;
+// Sincroniza en silencio con el servidor (fetch --prune) para que aparezcan las ramas nuevas
+// y desaparezcan las borradas en GitHub. Se llama al abrir el repo, al volver a la ventana
+// (como máximo una vez por minuto) y cada 5 minutos mientras la app está abierta.
+const FETCH_MIN_INTERVAL = 60 * 1000;
+const FETCH_PERIOD = 5 * 60 * 1000;
+async function backgroundFetch({ force = false } = {}) {
+  if (!S.repo || !S.remotes.length || S.fetching || S.busy) return;
+  if (!force && Date.now() - S.lastFetch < FETCH_MIN_INTERVAL) return;
   const repo = S.repo;
-  const r = await bridge.git(['fetch', '--all', '--prune', '--quiet']);
+  S.lastFetch = Date.now();
+  S.fetching = bridge.git(['fetch', '--all', '--prune', '--quiet']);
+  let r;
+  try { r = await S.fetching; } finally { S.fetching = null; }
   if (r.ok && S.repo === repo) loadAll();
 }
+setInterval(() => backgroundFetch(), FETCH_PERIOD);
 
 async function showWelcome() {
   $('#welcome').hidden = false;
@@ -1207,6 +1221,7 @@ async function pickRemote() {
 }
 async function fetchAll() {
   if (!S.remotes.length) { toast('No hay remotos configurados.', 'error'); return; }
+  S.lastFetch = Date.now();
   op('Fetch…', ['fetch', '--all', '--prune', '--tags'], { ok: 'Fetch completado' });
 }
 async function pull() {
@@ -1265,7 +1280,11 @@ const commands = {
   pop: stashPop,
   search: () => $('#search').focus(),
   reveal: () => bridge.reveal(),
-  focus: () => { if (S.repo && !S.busy && !$('#modal-root').children.length) loadAll(); },
+  focus: async () => {
+    if (!S.repo || S.busy || $('#modal-root').children.length) return;
+    await loadAll();
+    backgroundFetch();
+  },
 };
 document.querySelectorAll('[data-cmd]').forEach((b) => { b.onclick = () => { if (S.repo) commands[b.dataset.cmd](); }; });
 bridge.onMenu((cmd) => {

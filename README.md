@@ -80,7 +80,7 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 
 **Barra superior**
 - Fetch (⇧⌘F), Pull (⇧⌘L), Push (⇧⌘P), nueva rama (⌘B), Stash y Pop. ⌘R actualiza.
-- La app se actualiza sola cuando vuelves a la ventana.
+- La app se actualiza sola cuando vuelves a la ventana. También sincroniza con el servidor en segundo plano (al volver a la ventana, como máximo una vez por minuto, y cada 5 minutos), así que las ramas nuevas aparecen y las borradas en GitHub desaparecen sin hacer Fetch a mano.
 
 ## Autenticación con remotos
 

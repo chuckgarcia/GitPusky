@@ -1,5 +1,10 @@
 # Cambios
 
+## [1.0.3] - 2026-12-05
+
+### Corregido
+- Las ramas remotas borradas en GitHub (por ejemplo, después de fusionar un pull request) ya desaparecen sin cerrar la app. GitPusky sincroniza con el servidor en silencio al volver a la ventana (como máximo una vez por minuto) y cada 5 minutos mientras está abierta.
+
 ## [1.0.2] - 2026-12-05
 
 ### Seguridad
