@@ -1,5 +1,15 @@
 # Cambios
 
+## [1.0.2] - 2026-12-05
+
+### Seguridad
+- Electron se actualizó de la versión 33 (ya sin soporte ni parches de seguridad) a la 45.6.1, con el Chromium y el Node.js al día.
+- electron-builder se actualizó a la versión 26.18. Con esto se corrigen las dos vulnerabilidades críticas y casi todas las altas de las herramientas de compilación.
+- Las 12 advertencias que quedan (11 moderadas y 1 alta, en `tar`, `glob` y `minimatch`) están dentro de electron-builder. Solo se usan al compilar y no van dentro de la app instalada. Se resolverán cuando electron-builder actualice esas dependencias.
+
+### Requisitos
+- macOS 12 (Monterey) o posterior, y Windows 10 o posterior.
+
 ## [1.0.1] - 2026-12-04
 
 ### Cambiado

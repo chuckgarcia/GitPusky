@@ -7,6 +7,7 @@ App de escritorio (Electron) al estilo GitKraken: grafo de ramas con commits, me
 - **Git**
   - Mac: viene con las Command Line Tools de Xcode (`xcode-select --install`) o con Homebrew (`brew install git`).
   - Windows: [Git for Windows](https://git-scm.com/download/win).
+- **macOS 12 (Monterey) o posterior**, o **Windows 10 o posterior**.
 - **Node.js 18 o superior** (solo para desarrollar o compilar): `brew install node` en Mac, o el instalador de [nodejs.org](https://nodejs.org) en Windows.
 
 ## Ejecutarla

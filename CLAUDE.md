@@ -51,4 +51,5 @@ Para reinstalar en Mac:
 - Para la interfaz, crea un repositorio de prueba con ramas, merges y tags, y saca una captura:
   `xvfb-run -a -s "-screen 0 1500x950x24" npx electron --no-sandbox --disable-gpu scripts/captura.js /tmp/repo /tmp/captura.png`
 - Revisa la captura antes de subir cambios visuales.
+- `npm audit` puede mostrar advertencias en dependencias de electron-builder. Solo se usan al compilar y no van en la app. No uses `npm audit fix --force`: baja electron-builder a una versión vieja. Lo que sí importa es mantener **Electron** en una versión con soporte (las tres últimas mayores).
 - Electron necesita su binario. Si `npm install` no lo descargó, ejecuta `node node_modules/electron/install.js`.

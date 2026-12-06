@@ -17,7 +17,9 @@ app.setPath('userData', fs.mkdtempSync('/tmp/gitpusky-ud-'));
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 app.on('browser-window-created', (_e, win) => {
-  win.webContents.on('console-message', (_ev, level, msg, line, src) => { if (level >= 2) console.log('[consola]', msg, `${src}:${line}`); });
+  win.webContents.on('console-message', (ev) => {
+    if (ev.level === 'warning' || ev.level === 'error') console.log('[consola]', ev.message, `${ev.sourceId}:${ev.lineNumber}`);
+  });
   win.webContents.once('did-finish-load', async () => {
     await wait(800);
     if (repo && fs.existsSync(repo)) {
