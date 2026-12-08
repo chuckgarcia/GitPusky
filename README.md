@@ -58,6 +58,10 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 - Busca por mensaje, autor o SHA (⌘F). Enter va al siguiente resultado.
 - Las flechas ↑/↓ recorren los commits. Los commits más viejos se cargan solos al hacer scroll.
 
+**Vista previa de operaciones**
+- Antes de un merge, rebase o reset, GitPusky te muestra cómo queda el grafo **después**, comparado con el de **ahora**, y te explica qué va a pasar.
+- Antes de empezar te avisa si habrá conflictos, si vas a reescribir commits que ya subiste o si algún commit quedará fuera de todas las ramas.
+
 **Clic derecho en un commit**
 - Checkout, crear rama o tag aquí, cherry-pick, revert y reset (soft/mixed/hard).
 - Comparar con HEAD o con el directorio de trabajo, y copiar el SHA.

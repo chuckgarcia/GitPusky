@@ -1,5 +1,13 @@
 # Cambios
 
+## [1.3.0] - 2026-12-07
+
+### Añadido
+- **Vista previa antes de merge, rebase y reset.** En lugar de una simple confirmación, GitPusky muestra el grafo **Ahora** y el grafo **Después**, con los commits nuevos y los que salen de la rama marcados, más una explicación en español de lo que va a pasar. También avisa de:
+  - **Merge:** si se hará fast-forward o commit de merge y, antes de empezar, en qué archivos habrá conflictos. Las opciones `--no-ff` y squash actualizan la vista previa al marcarlas.
+  - **Rebase:** cuántos commits se reescriben, si alguno ya está en el servidor (y por qué conviene usar merge en ese caso) y los conflictos probables.
+  - **Reset:** cuántos commits salen de la rama, cuáles no están en ninguna otra rama ni tag (solo recuperables con el reflog) y, en un reset hard, cuántos archivos con cambios sin commit se perderán.
+
 ## [1.2.0] - 2026-12-07
 
 ### Añadido

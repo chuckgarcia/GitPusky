@@ -1290,11 +1290,7 @@ async function deleteRemoteBranch(full) {
   }
 }
 async function mergeRef(ref) {
-  const v = await modal({
-    title: 'Merge', message: `Fusionar «${ref}» dentro de «${S.headBranch}».`,
-    fields: [{ name: 'noff', label: 'Crear siempre commit de merge (--no-ff)', type: 'checkbox', value: false }, { name: 'squash', label: 'Squash (aplastar en cambios preparados, sin commit)', type: 'checkbox', value: false }],
-    ok: 'Hacer merge',
-  });
+  const v = await previewOperation({ kind: 'merge', ref });
   if (!v) return;
   const args = ['merge', '--no-edit'];
   if (v.squash) args.push('--squash'); else if (v.noff) args.push('--no-ff');
@@ -1305,7 +1301,7 @@ async function mergeRef(ref) {
   else toast(cleanErr(r.stderr || r.stdout), 'error');
 }
 async function rebaseOnto(ref) {
-  if (!await confirmBox('Rebase', `Se reescribirán los commits de «${S.headBranch}» para colocarlos encima de «${ref}». No lo hagas con commits que ya compartiste, salvo que sepas lo que haces.`, 'Hacer rebase')) return;
+  if (!await previewOperation({ kind: 'rebase', ref })) return;
   const r = await op('Rebase…', ['rebase', ref], { quiet: true });
   if (r.ok) toast('Rebase completado', 'ok');
   else if (S.repoState === 'rebase') { toast('El rebase se detuvo por conflictos. Resuélvelos, prepáralos y pulsa Continuar.', 'error'); select('WIP'); }
@@ -1326,13 +1322,199 @@ async function revertCommit(c) {
   else toast(cleanErr(r.stderr || r.stdout), 'error');
 }
 async function resetTo(hash, mode) {
-  const msg = {
-    soft: 'Mueve la rama a este commit. Los cambios posteriores quedan preparados (staged).',
-    mixed: 'Mueve la rama a este commit. Los cambios posteriores quedan en el directorio de trabajo sin preparar.',
-    hard: 'Mueve la rama a este commit y BORRA todos los cambios posteriores y los no guardados. No se puede deshacer fácilmente.',
-  }[mode];
-  if (!await confirmBox(`Reset ${mode}`, msg, `Reset ${mode}`, mode === 'hard')) return;
+  if (!await previewOperation({ kind: 'reset', ref: hash, mode })) return;
   op('Reset…', ['reset', `--${mode}`, hash], { ok: `Reset ${mode} a ${shortSha(hash)}` });
+}
+
+// ============================================================ vista previa de merge / rebase / reset
+const PV_ROW = 24, PV_LANE = 14, PV_PAD = 8, PV_LANES = 8, PV_MAX = 14;
+const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+
+async function gatherPreview(ref) {
+  const rev = async (r) => { const x = await bridge.git(['rev-parse', '--verify', '-q', r + '^{commit}']); return x.ok ? x.stdout.trim() : null; };
+  const head = S.headHash, target = await rev(ref);
+  if (!head || !target) return null;
+  const mb = await bridge.git(['merge-base', head, target]);
+  const base = mb.ok ? mb.stdout.trim() : null;
+  const logArgs = ['log', '--topo-order', `--max-count=${PV_MAX}`, '--format=%H%x1f%P%x1f%s', head, target];
+  if (base) {
+    const bp = await bridge.git(['rev-parse', base + '^@']);
+    const parents = bp.ok ? bp.stdout.split('\n').filter(Boolean) : [];
+    if (parents.length) logArgs.push('--not', ...parents);
+  }
+  const [logR, aheadR, behindR, ownR] = await Promise.all([
+    bridge.git(logArgs),
+    bridge.git(['rev-list', '--count', `${target}..${head}`]),
+    bridge.git(['rev-list', '--count', `${head}..${target}`]),
+    bridge.git(['rev-list', '--topo-order', '--no-merges', `${target}..${head}`]),
+  ]);
+  const commits = logR.stdout.split('\n').filter(Boolean).map((l) => {
+    const [hash, parents, subject] = l.split('\x1f');
+    return { hash, parents: parents ? parents.split(' ') : [], subject: subject || '' };
+  });
+  const labels = new Map();
+  for (const c of commits) {
+    const refs = (S.refsByHash.get(c.hash) || []).map((r) => ({ name: r.name, type: r.type, current: !!r.current }));
+    if (refs.length) labels.set(c.hash, refs);
+  }
+  const ahead = +aheadR.stdout.trim() || 0, behind = +behindR.stdout.trim() || 0;
+  return {
+    head, target, base, commits, labels, ahead, behind,
+    own: ownR.stdout.split('\n').filter(Boolean),
+    truncated: ahead + behind + 1 > commits.length,
+  };
+}
+
+function miniGraphHTML(list, id) {
+  const layout = Graph.computeLayout(list);
+  const lanes = Math.min(layout.maxLanes, PV_LANES);
+  const w = PV_PAD * 2 + lanes * PV_LANE;
+  const rows = list.map((c) => {
+    const pills = c.labels.map((l) => {
+      const cls = l.type === 'tag' ? 'tag' : l.type === 'remote' ? 'remote' : (l.current ? 'current' : '');
+      const color = l.type === 'tag' ? '' : `style="background:${COLORS[layout.rows[list.indexOf(c)].col % COLORS.length]}"`;
+      return `<span class="pill ${cls} ${l.moved ? 'moved' : ''}" ${color}>${l.type === 'tag' ? '🏷 ' : l.type === 'remote' ? '☁ ' : ''}${esc(l.name)}</span>`;
+    }).join('');
+    return `<div class="mg-row ${c.ghost ? 'ghost' : ''} ${c.isNew ? 'new' : ''}" style="padding-left:${w}px">${pills}<span class="subj">${esc(c.subject)}</span>${c.isNew ? '<span class="mg-badge">nuevo</span>' : ''}${c.ghost ? '<span class="mg-badge gh">fuera de la rama</span>' : ''}</div>`;
+  }).join('');
+  return { html: `<div class="mg" id="${id}" style="height:${list.length * PV_ROW}px"><canvas></canvas>${rows}</div>`, layout, w };
+}
+
+function drawMiniGraph(id, list, layout, w) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const cv = el.querySelector('canvas');
+  const h = list.length * PV_ROW, dpr = window.devicePixelRatio || 1;
+  cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  cv.width = Math.ceil(w * dpr); cv.height = Math.ceil(h * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const head = list.find((c) => c.labels.some((l) => l.current));
+  Graph.drawGraph(ctx, layout, list, 0, list.length, { rowH: PV_ROW, laneW: PV_LANE, pad: PV_PAD, colors: COLORS, maxLanes: PV_LANES, headHash: head ? head.hash : null });
+}
+
+// Describe la operación según los datos y las opciones elegidas
+function describePreview(o, d, opts) {
+  const h = S.headBranch, t = o.ref.length === 40 ? shortSha(o.ref) : o.ref;
+  const warn = [];
+  let kind = 'none', text = '', disabled = false;
+  if (o.kind === 'merge') {
+    if (d.behind === 0) { text = `«${t}» ya está incluida en «${h}». No hay nada que fusionar.`; disabled = true; }
+    else if (opts.squash) { kind = 'squash'; text = `Los cambios de ${plural(d.behind, 'commit', 'commits')} de «${t}» quedarán preparados en «${h}» como un solo cambio, sin commit todavía. El grafo no cambia hasta que hagas el commit.`; }
+    else if (d.ahead === 0 && !opts.noff) { kind = 'ff'; text = `«${h}» no tiene commits propios, así que solo avanza ${plural(d.behind, 'commit', 'commits')} hasta «${t}» (fast-forward). No se crea commit de merge.`; }
+    else { kind = 'merge'; text = `Se crea un commit de merge que une ${plural(d.behind, 'commit', 'commits')} de «${t}» con ${d.ahead ? plural(d.ahead, 'commit propio', 'commits propios') + ' de' : ''} «${h}».`; }
+    if (!disabled && d.conflicts && d.conflicts.length) warn.push({ level: 'hi', text: `Habrá conflictos en: ${d.conflicts.slice(0, 6).join(', ')}${d.conflicts.length > 6 ? ` y ${d.conflicts.length - 6} más` : ''}. Tendrás que resolverlos antes de terminar el merge.` });
+    else if (!disabled && d.conflicts) warn.push({ level: 'ok', text: 'Sin conflictos: Git puede fusionar todo automáticamente.' });
+  } else if (o.kind === 'rebase') {
+    if (d.behind === 0) { text = `«${h}» ya está encima de «${t}». No hay nada que hacer.`; disabled = true; }
+    else if (d.own.length === 0) { kind = 'ff'; text = `«${h}» no tiene commits propios: solo avanza ${plural(d.behind, 'commit', 'commits')} hasta «${t}».`; }
+    else {
+      kind = 'rebase';
+      text = `${plural(d.own.length, 'commit', 'commits')} de «${h}» se reescriben encima de «${t}», que trae ${plural(d.behind, 'commit nuevo', 'commits nuevos')}. Los commits reescritos tendrán identificadores nuevos.`;
+      if (d.pushed) warn.push({ level: 'hi', text: `${plural(d.pushed, 'de estos commits ya está', 'de estos commits ya están')} en el servidor. Después del rebase tendrás que hacer push forzado, y quien haya descargado esa rama tendrá problemas. Si la rama es compartida, mejor usa merge.` });
+      if (d.conflicts && d.conflicts.length) warn.push({ level: 'mid', text: `Es probable que haya conflictos en: ${d.conflicts.slice(0, 6).join(', ')}. El rebase se detendrá en cada commit que choque.` });
+    }
+  } else if (o.kind === 'reset') {
+    kind = 'reset';
+    const leaving = d.ahead, gaining = d.behind;
+    const mode = { soft: 'quedan preparados (staged)', mixed: 'quedan en tus archivos sin preparar', hard: 'se BORRAN' }[o.mode];
+    text = `«${h || 'HEAD'}» pasa a apuntar a ${t}.`;
+    if (leaving) text += ` ${plural(leaving, 'commit sale', 'commits salen')} de la rama, y sus cambios ${mode}.`;
+    if (gaining) text += ` La rama también gana ${plural(gaining, 'commit', 'commits')} que antes no tenía.`;
+    if (!leaving && !gaining) text += ' La rama ya está ahí; solo cambia el estado de tus archivos.';
+    if (d.orphans) warn.push({ level: 'hi', text: `${plural(d.orphans, 'commit no está', 'commits no están')} en ninguna otra rama ni tag. Después del reset solo se podrán recuperar con el reflog.` });
+    if (o.mode === 'hard' && d.dirty) warn.push({ level: 'hi', text: `Se perderán los cambios sin commit de ${plural(d.dirty, 'archivo', 'archivos')}. Esto no se puede deshacer.` });
+    if (d.pushed && leaving) warn.push({ level: 'mid', text: 'Algunos de los commits que salen ya están en el servidor. Si haces push después, tendrá que ser forzado.' });
+  }
+  if (d.truncated) warn.push({ level: 'info', text: `Se muestran los ${PV_MAX} commits más recientes involucrados.` });
+  return { kind, text, warn, disabled };
+}
+
+async function previewOperation(o) {
+  if (S.repoState) { toast('Termina o aborta primero la operación en curso.', 'error'); return null; }
+  setBusy('Preparando vista previa…');
+  let d;
+  try {
+    d = await gatherPreview(o.ref);
+    if (d) {
+      const cur = S.branches.find((b) => b.current);
+      if (o.kind !== 'reset') {
+        const mt = await bridge.git(['merge-tree', '--write-tree', '--name-only', '--no-messages', d.head, d.target]);
+        d.conflicts = mt.code === 0 ? [] : mt.code === 1 ? mt.stdout.split('\n').slice(1).filter(Boolean) : null;
+      }
+      if (cur && cur.upstream) {
+        const up = await bridge.git(['rev-list', '--count', `${d.target}..${d.head}`, '--not', cur.upstream]);
+        const notPushed = up.ok ? +up.stdout.trim() : d.ahead;
+        d.pushed = Math.max(0, (o.kind === 'rebase' ? d.own.length : d.ahead) - notPushed);
+      }
+      if (o.kind === 'reset') {
+        // Commits que solo están en esta rama: al moverla quedarían sin ninguna referencia
+        const orphanArgs = ['rev-list', d.head, '--not', d.target];
+        if (S.headBranch) orphanArgs.push(`--exclude=${S.headBranch}`);
+        orphanArgs.push('--branches', '--remotes', '--tags');
+        const orf = await bridge.git(orphanArgs);
+        d.orphanSet = new Set(orf.ok ? orf.stdout.split('\n').filter(Boolean) : []);
+        d.orphans = d.orphanSet.size;
+        d.dirty = S.status.staged.length + S.status.unstaged.filter((f) => !f.untracked).length;
+      }
+    }
+  } finally { setBusy(null); }
+  if (!d) { toast('No se pudo preparar la vista previa.', 'error'); return null; }
+
+  const titles = { merge: `Merge de «${o.ref}» en «${S.headBranch}»`, rebase: `Rebase de «${S.headBranch}» sobre «${o.ref}»`, reset: `Reset ${o.mode} de «${S.headBranch || 'HEAD'}» a ${shortSha(o.ref)}` };
+  const opts = { noff: false, squash: false };
+
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    const render = () => {
+      const desc = describePreview(o, d, opts);
+      const sc = Preview.scenario({
+        kind: desc.kind === 'ff' && o.kind === 'rebase' ? 'ff' : desc.kind,
+        commits: d.commits, labels: d.labels, head: d.head, target: d.target,
+        headName: S.headBranch, targetName: o.ref, own: d.own, orphans: d.orphanSet,
+      });
+      const b = miniGraphHTML(sc.before, 'pv-before'), a = miniGraphHTML(sc.after, 'pv-after');
+      const warnHTML = desc.warn.map((w) => `<div class="pv-warn ${w.level}">${esc(w.text)}</div>`).join('');
+      const optsHTML = o.kind === 'merge' && !desc.disabled ? `<div class="pv-opts">
+          <label><input type="checkbox" data-o="noff" ${opts.noff ? 'checked' : ''} ${opts.squash ? 'disabled' : ''}> Crear siempre commit de merge (--no-ff)</label>
+          <label><input type="checkbox" data-o="squash" ${opts.squash ? 'checked' : ''}> Squash: juntar todo en cambios preparados, sin commit</label></div>` : '';
+      const cmd = o.kind === 'merge' ? Learn.format(['merge', ...(opts.squash ? ['--squash'] : opts.noff ? ['--no-ff'] : []), o.ref])
+        : o.kind === 'rebase' ? Learn.format(['rebase', o.ref]) : Learn.format(['reset', `--${o.mode}`, shortSha(o.ref)]);
+      back.innerHTML = `<div class="modal preview">
+        <h3>${esc(titles[o.kind])}</h3>
+        <p class="pv-text">${esc(desc.text)}</p>
+        ${warnHTML}
+        <div class="pv-cols">
+          <div><div class="pv-cap">Ahora</div>${b.html}</div>
+          <div><div class="pv-cap">Después</div>${a.html}</div>
+        </div>
+        ${optsHTML}
+        <code class="learn-cmd pv-cmd">$ ${esc(cmd)}</code>
+        <div class="btns"><button class="btn" data-r="0">Cancelar</button>
+          <button class="primary ${o.kind === 'reset' && o.mode === 'hard' ? 'danger' : ''}" data-r="1" ${desc.disabled ? 'disabled' : ''}>${o.kind === 'merge' ? 'Hacer merge' : o.kind === 'rebase' ? 'Hacer rebase' : `Reset ${o.mode}`}</button></div>
+      </div>`;
+      requestAnimationFrame(() => { drawMiniGraph('pv-before', sc.before, b.layout, b.w); drawMiniGraph('pv-after', sc.after, a.layout, a.w); });
+    };
+    const close = (v) => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(null); } };
+    back.addEventListener('click', (e) => {
+      if (e.target === back) close(null);
+      const r = e.target.dataset && e.target.dataset.r;
+      if (r === '0') close(null);
+      if (r === '1' && !e.target.disabled) close({ ...opts });
+    });
+    back.addEventListener('change', (e) => {
+      const k = e.target.dataset && e.target.dataset.o;
+      if (!k) return;
+      opts[k] = e.target.checked;
+      if (k === 'squash' && opts.squash) opts.noff = false;
+      render();
+    });
+    document.addEventListener('keydown', onKey, true);
+    $('#modal-root').appendChild(back);
+    render();
+  });
 }
 
 const PROTECTED_BRANCHES = ['main', 'master', 'develop', 'dev'];

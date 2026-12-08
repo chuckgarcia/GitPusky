@@ -284,3 +284,29 @@ body.learning #diff-view { bottom: 180px; }
 .learn-cmd { display: none; font-family: var(--mono); font-size: 11px; color: #9fdcb0; background: var(--bg); border: 1px solid var(--border);
   border-radius: 5px; padding: 4px 6px; word-break: break-all; user-select: text; }
 body.learning .learn-cmd { display: block; }
+
+/* ---------- Vista previa ---------- */
+.modal.preview { width: 900px; max-width: calc(100vw - 40px); }
+.modal-back:has(.modal.preview) { padding-top: 50px; }
+.pv-text { color: var(--text) !important; }
+.pv-warn { padding: 7px 10px; border-radius: 6px; margin-bottom: 8px; font-size: 12px; border-left: 4px solid; }
+.pv-warn.hi { background: rgba(242, 92, 106, .12); border-color: var(--red); }
+.pv-warn.mid { background: rgba(242, 201, 76, .1); border-color: var(--yellow); }
+.pv-warn.ok { background: rgba(94, 209, 122, .1); border-color: var(--green); }
+.pv-warn.info { background: var(--bg-3); border-color: var(--border); color: var(--muted); }
+.pv-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.pv-cols > div { min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 0; max-height: 380px; overflow: auto; }
+.pv-cap { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 0 10px 6px; }
+.mg { position: relative; }
+.mg canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+.mg-row { height: 24px; display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; padding-right: 8px; font-size: 12px; }
+.mg-row .subj { overflow: hidden; text-overflow: ellipsis; }
+.mg-row.ghost { opacity: .4; text-decoration: line-through; }
+.mg-row.new .subj { color: var(--green); }
+.mg-badge { font-size: 10px; padding: 0 5px; border-radius: 6px; background: rgba(94, 209, 122, .2); color: var(--green); flex: none; text-decoration: none; }
+.mg-badge.gh { background: var(--bg-3); color: var(--muted); }
+.mg .pill { height: 17px; font-size: 10.5px; }
+.mg .pill.moved { outline: 2px solid #fff; outline-offset: 1px; }
+.pv-opts { display: flex; gap: 18px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.pv-opts label { display: flex; align-items: center; gap: 6px; }
+.pv-cmd { margin-top: 10px; }
