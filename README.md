@@ -73,6 +73,12 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 - Commit con resumen y descripción, y amend del último commit. ⌘Enter hace el commit.
 - Si un merge, rebase o cherry-pick tiene conflictos, aparece un aviso para **Continuar** o **Abortar**. Los archivos en conflicto se marcan con **U**.
 
+**Pusky guardián**
+- Antes de cada commit, Pusky revisa lo que vas a subir y avisa si encuentra tokens, claves de API, contraseñas, llaves privadas, archivos `.env` o archivos muy grandes.
+- Puedes cancelar, quitar de staging los archivos marcados o hacer el commit de todos modos.
+- Si una línea es un falso positivo, agrégale un comentario con `pusky:ignore`.
+- Al abrir un repositorio, también te avisa si la dirección de un remoto tiene un token escrito, y ofrece quitarlo.
+
 **Comparar archivos**
 - Al hacer clic en cualquier archivo se abre el diff en vista **Dividida** (lado a lado) o **Unificada**, con resaltado de la parte cambiada en cada línea.
 - Para comparar dos commits: selecciona uno y haz **⌘+clic** en otro.

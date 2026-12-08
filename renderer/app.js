@@ -175,10 +175,10 @@ async function openResult(res) {
   localStorage.setItem('lastRepo', res.path);
   $('#graph-scroll').scrollTop = 0;
   await loadAll();
+  checkRemoteCredentials();
   backgroundFetch({ force: true });
 }
 
-// Al abrir: fetch --prune silencioso para que desaparezcan las ramas borradas en el servidor
 // Sincroniza en silencio con el servidor (fetch --prune) para que aparezcan las ramas nuevas
 // y desaparezcan las borradas en GitHub. Se llama al abrir el repo, al volver a la ventana
 // (como máximo una vez por minuto) y cada 5 minutos mientras la app está abierta.
@@ -811,6 +811,7 @@ function showWip() {
       <textarea id="c-desc" placeholder="Descripción (opcional)">${esc(S.draft.desc)}</textarea>
       <div class="row2"><label><input type="checkbox" id="c-amend" ${S.draft.amend ? 'checked' : ''} ${S.headHash ? '' : 'disabled'}> Modificar último commit (amend)</label></div>
       <button class="primary" id="c-commit">${commitLabel()}</button>
+      <div class="guardian-note"><img src="icon.png" alt=""> Pusky revisará tus cambios antes del commit.</div>
     </div>`;
   updateCommitBtn();
 }
@@ -860,6 +861,7 @@ async function doCommit() {
     if (amend) args.push('--amend');
   }
   if (!amend && !S.status.staged.length) { toast('No hay archivos preparados.', 'error'); return; }
+  if (!(await guardianCheck())) return;
   const r = await op('Haciendo commit…', args);
   if (r.ok) {
     S.draft = { summary: '', desc: '', amend: false };
@@ -916,6 +918,105 @@ $('#detail').addEventListener('click', async (e) => {
     else if (list === 'compare') openDiff({ kind: 'compare', a: v.a, b: v.b, aLabel: v.aLabel, bLabel: v.bLabel, file: { path, orig } });
   }
 });
+
+// ============================================================ Pusky guardián
+const GUARDIAN_MAX_DIFF = 20 * 1024 * 1024;
+
+async function guardianCheck() {
+  setBusy('Pusky está revisando…');
+  let findings;
+  try {
+    const [diffR, filesR] = await Promise.all([
+      bridge.git(['diff', '--cached', '-U0', '--no-color', '--no-ext-diff', '--diff-filter=ACMR']),
+      bridge.git(['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR']),
+    ]);
+    const paths = filesR.stdout.split('\0').filter(Boolean);
+    let files = paths.map((p) => ({ path: p, size: 0 }));
+    if (paths.length) {
+      const sz = await bridge.git(['ls-files', '-z', '--format=%(objectsize)%x09%(path)', '--', ...paths]);
+      if (sz.ok) {
+        files = sz.stdout.split('\0').filter(Boolean).map((l) => {
+          const i = l.indexOf('\t');
+          return { size: +l.slice(0, i) || 0, path: l.slice(i + 1) };
+        });
+      }
+    }
+    findings = Guardian.scan(diffR.stdout.slice(0, GUARDIAN_MAX_DIFF), files);
+  } finally { setBusy(null); }
+  if (!findings.length) return true;
+
+  const choice = await guardianModal(findings);
+  if (choice === 'commit') return true;
+  if (choice === 'unstage') {
+    const paths = [...new Set(findings.map((f) => f.path))];
+    await unstage(paths);
+    toast(`Pusky quitó de staging: ${paths.join(', ')}.\nSi no deben subirse nunca, agrégalos a .gitignore.`, 'ok', 7000);
+  }
+  return false;
+}
+
+function guardianModal(findings) {
+  return new Promise((resolve) => {
+    const highs = findings.filter((f) => f.level === 'alto').length;
+    const rows = findings.map((f) => `
+      <div class="g-row">
+        <span class="g-level ${f.level === 'alto' ? 'hi' : 'mid'}">${f.level === 'alto' ? 'Alto' : 'Revisar'}</span>
+        <div class="g-info">
+          <div class="g-label">${esc(f.label)}</div>
+          <div class="g-path">${esc(f.path)}${f.line ? `<span>:${f.line}</span>` : ''}</div>
+          ${f.preview && f.kind === 'secreto' ? `<code class="g-prev">${esc(f.preview)}</code>` : ''}
+        </div>
+      </div>`).join('');
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = `<div class="modal guardian">
+      <div class="g-head"><img src="icon.png" alt=""><div>
+        <h3>Pusky olfateó algo</h3>
+        <p>${highs ? 'Encontré cosas que normalmente <b>no deben subirse</b> a un repositorio.' : 'Encontré algo que vale la pena revisar.'} Los valores se muestran ocultos.</p>
+      </div></div>
+      <div class="g-list">${rows}</div>
+      <p class="g-hint">¿Falso positivo? Agrega un comentario con <code>${Guardian.IGNORE_MARK}</code> en esa línea y Pusky la dejará pasar.</p>
+      <div class="btns">
+        <button class="btn" data-g="cancel">Cancelar</button>
+        <button class="btn" data-g="unstage">Quitar de staging los archivos marcados</button>
+        <button class="primary danger" data-g="commit">Hacer commit de todos modos</button>
+      </div></div>`;
+    const close = (v) => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close('cancel'); } };
+    back.addEventListener('click', (e) => {
+      if (e.target === back) close('cancel');
+      const g = e.target.dataset && e.target.dataset.g;
+      if (g) close(g);
+    });
+    document.addEventListener('keydown', onKey, true);
+    $('#modal-root').appendChild(back);
+    back.querySelector('[data-g=cancel]').focus();
+  });
+}
+
+// Avisa si algún remoto tiene usuario/contraseña o token escritos en su URL
+const remoteWarned = new Set();
+async function checkRemoteCredentials() {
+  const repo = S.repo;
+  if (remoteWarned.has(repo)) return;
+  remoteWarned.add(repo);
+  const r = await bridge.git(['remote', '-v']);
+  const found = Guardian.remoteCredentials(r.stdout);
+  for (const f of found) {
+    if (S.repo !== repo) return;
+    const fix = await modal({
+      title: 'Pusky encontró un token en un remoto',
+      message: `La dirección del remoto «${f.name}» incluye credenciales:\n${f.url}\n\nQuedan guardadas en texto plano en .git/config, y cualquier programa o persona con acceso a esta carpeta puede leerlas.\n\nSi las quitas, la dirección queda así:\n${f.clean}\n\nDespués, Git usará las credenciales guardadas en tu sistema (Llavero de macOS o Administrador de credenciales de Windows). Si no tienes ninguna guardada, te las pedirá la próxima vez que hagas push desde la terminal.`,
+      ok: 'Quitar credenciales de la URL', cancel: 'Ahora no',
+    });
+    if (!fix) continue;
+    const a = await bridge.git(['remote', 'set-url', f.name, f.clean]);
+    const again = Guardian.remoteCredentials((await bridge.git(['remote', '-v'])).stdout).find((x) => x.name === f.name);
+    if (again) await bridge.git(['remote', 'set-url', '--push', f.name, f.clean]);
+    if (a.ok) toast(`Listo: «${f.name}» ya no guarda credenciales en su dirección.`, 'ok');
+    else toast(cleanErr(a.stderr), 'error');
+  }
+}
 
 async function unstage(paths) {
   if (S.headHash) await op('Quitando de staging…', ['restore', '--staged', '--', ...paths]);

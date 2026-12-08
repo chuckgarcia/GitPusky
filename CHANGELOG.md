@@ -1,5 +1,19 @@
 # Cambios
 
+## [1.1.0] - 2026-12-07
+
+### Añadido
+- **Pusky guardián.** Antes de cada commit, Pusky revisa los cambios preparados y avisa si encuentra:
+  - Secretos: tokens de GitHub y npm, llaves de AWS, claves de API (Anthropic, OpenAI, Google, Stripe, Slack), llaves privadas, contraseñas dentro de URLs de bases de datos y posibles contraseñas en el código.
+  - Archivos sensibles: `.env`, llaves y certificados (`.pem`, `.key`, `.p12`…), llaves SSH y archivos de credenciales.
+  - Archivos grandes: desde 10 MB (advertencia) y desde 50 MB (alto).
+
+  Puedes cancelar, quitar de staging los archivos marcados o hacer el commit de todos modos. Los valores se muestran ocultos. Para un falso positivo, basta un comentario `pusky:ignore` en la línea.
+- Al abrir un repositorio, Pusky avisa si la dirección de algún remoto tiene un token o una contraseña escritos, y ofrece quitarlos.
+
+### Corregido
+- El título "Grafo" ya no se encima con "Mensaje del commit" en repositorios con una sola rama.
+
 ## [1.0.3] - 2026-12-05
 
 ### Corregido

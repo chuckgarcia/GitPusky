@@ -43,6 +43,7 @@ Para reinstalar en Mac:
 - `renderer/app.js`: lógica de la interfaz (barra lateral, grafo, detalle, staging, comparación y acciones).
 - `renderer/graph.js`: cálculo de carriles y dibujo del grafo en canvas.
 - `renderer/diff.js`: lectura de diffs unificados y vistas dividida y unificada.
+- `renderer/guardian.js`: Pusky guardián. Detecta secretos, archivos sensibles y archivos grandes antes del commit, y credenciales en las URLs de los remotos. Es un módulo puro, que se puede probar con `node`.
 - `scripts/captura.js`: herramienta de desarrollo para capturas sin pantalla. No se empaqueta.
 
 ## Pruebas
