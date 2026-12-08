@@ -29,6 +29,7 @@
     </div>
     <div class="tb-right">
       <span id="busy" hidden><span class="spinner"></span><span id="busy-label"></span></span>
+      <button class="tb-btn" id="btn-learn" title="Modo aprendizaje: muestra el comando de Git de cada acción (⇧⌘A)"><span class="ico">🎓</span>Aprender</button>
       <button class="tb-btn" data-cmd="refresh" title="Actualizar (⌘R)"><span class="ico">↻</span></button>
     </div>
   </header>
@@ -58,6 +59,11 @@
         </div>
       </div>
       <div id="empty-graph" hidden>Este repositorio todavía no tiene commits.</div>
+      <div id="learn-panel" hidden>
+        <div class="lp-head"><span>🎓 Lo que hizo Git</span><span class="grow"></span>
+          <button class="mini-btn" id="lp-clear">Limpiar</button><button class="icon-btn" id="lp-close" title="Desactivar modo aprendizaje">✕</button></div>
+        <div id="lp-list"><div class="lp-empty">Aquí aparecerán los comandos de Git que ejecute GitPusky.</div></div>
+      </div>
 
       <div id="diff-view" hidden>
         <div class="dv-head">
@@ -104,6 +110,7 @@
   <script src="graph.js"></script>
   <script src="diff.js"></script>
   <script src="guardian.js"></script>
+  <script src="learn.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

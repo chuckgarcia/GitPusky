@@ -261,3 +261,26 @@ td.empty { background: repeating-linear-gradient(135deg, transparent 0 6px, #222
 .g-hint { font-size: 12px; margin: 10px 0 0 !important; }
 .g-hint code { font-family: var(--mono); background: var(--bg-3); padding: 1px 4px; border-radius: 3px; color: var(--text); }
 .modal.guardian .btns { flex-wrap: wrap; }
+
+/* ---------- Modo aprendizaje ---------- */
+#btn-learn.on { background: #2b4a6b; color: var(--text); }
+#learn-panel { height: 180px; flex: none; border-top: 1px solid var(--border); background: var(--bg-2); display: flex; flex-direction: column; }
+body.learning #diff-view { bottom: 180px; }
+.lp-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 11px; font-weight: 700; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .05em; border-bottom: 1px solid var(--border); }
+.lp-head .grow { flex: 1; }
+.lp-head .icon-btn { width: 22px; height: 22px; font-size: 12px; }
+#lp-list { flex: 1; overflow-y: auto; padding: 4px 0; user-select: text; }
+.lp-empty { padding: 10px 14px; color: var(--muted); font-style: italic; font-size: 12px; }
+.lp-item { padding: 6px 14px; border-bottom: 1px solid #262b33; }
+.lp-line { display: flex; align-items: center; gap: 8px; }
+.lp-line code { font-family: var(--mono); font-size: 12px; color: #9fdcb0; word-break: break-all; }
+.lp-item.fail .lp-line code { color: #ff8a95; }
+.lp-tag { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-3); color: var(--muted); flex: none; }
+.lp-tag.err { background: var(--red); color: #fff; }
+.lp-time { margin-left: auto; font-size: 11px; color: var(--muted); flex: none; }
+.lp-exp { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.mi-cmd { display: block; font-family: var(--mono); font-size: 10.5px; opacity: .65; margin-top: 1px; }
+.learn-cmd { display: none; font-family: var(--mono); font-size: 11px; color: #9fdcb0; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 5px; padding: 4px 6px; word-break: break-all; user-select: text; }
+body.learning .learn-cmd { display: block; }

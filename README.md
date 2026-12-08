@@ -73,6 +73,11 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 - Commit con resumen y descripción, y amend del último commit. ⌘Enter hace el commit.
 - Si un merge, rebase o cherry-pick tiene conflictos, aparece un aviso para **Continuar** o **Abortar**. Los archivos en conflicto se marcan con **U**.
 
+**Modo aprendizaje**
+- Actívalo con el botón 🎓 **Aprender** (⇧⌘A en Mac, Ctrl+Shift+A en Windows).
+- Los menús muestran el comando de Git de cada opción, y la caja de commit muestra el comando que se va a ejecutar.
+- El panel "Lo que hizo Git" registra cada comando que ejecuta la app, con una explicación en español.
+
 **Pusky guardián**
 - Antes de cada commit, Pusky revisa lo que vas a subir y avisa si encuentra tokens, claves de API, contraseñas, llaves privadas, archivos `.env` o archivos muy grandes.
 - Puedes cancelar, quitar de staging los archivos marcados o hacer el commit de todos modos.

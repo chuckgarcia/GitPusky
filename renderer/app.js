@@ -22,6 +22,7 @@ const S = {
   refFilter: '', draft: { summary: '', desc: '', amend: false },
   busy: 0,
   lastFetch: 0, fetching: null,
+  learn: localStorage.getItem('learn') === '1',
 };
 
 if (bridge.platform !== 'darwin') {
@@ -127,6 +128,12 @@ function showMenu(e, items) {
     else {
       d.className = 'mi' + (it.danger ? ' danger' : '') + (it.disabled ? ' disabled' : '');
       d.textContent = it.label;
+      if (S.learn && it.cmd) {
+        const c = document.createElement('span');
+        c.className = 'mi-cmd';
+        c.textContent = it.cmd;
+        d.appendChild(c);
+      }
       d.onclick = () => { hideMenu(); it.action(); };
     }
     m.appendChild(d);
@@ -155,6 +162,7 @@ async function op(label, args, { refresh = true, ok, quiet = false } = {}) {
     if (S.fetching) await S.fetching; // no chocar con una sincronización en segundo plano
     r = await bridge.git(args);
   } finally { setBusy(null); }
+  learnLog(args, r.ok);
   if (!r.ok && !quiet) toast(cleanErr(r.stderr || r.stdout), 'error');
   else if (r.ok && ok) toast(ok, 'ok');
   if (refresh) await loadAll();
@@ -192,6 +200,7 @@ async function backgroundFetch({ force = false } = {}) {
   S.fetching = bridge.git(['fetch', '--all', '--prune', '--quiet']);
   let r;
   try { r = await S.fetching; } finally { S.fetching = null; }
+  learnLog(['fetch', '--all', '--prune', '--quiet'], r.ok, true);
   if (r.ok && S.repo === repo) loadAll();
 }
 setInterval(() => backgroundFetch(), FETCH_PERIOD);
@@ -477,50 +486,50 @@ $('#refs').addEventListener('contextmenu', (e) => {
     const b = S.branches.find((x) => x.name === name);
     showMenu(e, [
       { header: name },
-      { label: 'Checkout', action: () => checkoutBranch(name), disabled: b.current },
-      cur && !b.current && { label: `Merge «${name}» en «${cur}»`, action: () => mergeRef(name) },
-      cur && !b.current && { label: `Rebase «${cur}» sobre «${name}»`, action: () => rebaseOnto(name) },
+      { label: 'Checkout', cmd: `git checkout ${name}`, action: () => checkoutBranch(name), disabled: b.current },
+      cur && !b.current && { label: `Merge «${name}» en «${cur}»`, cmd: `git merge ${name}`, action: () => mergeRef(name) },
+      cur && !b.current && { label: `Rebase «${cur}» sobre «${name}»`, cmd: `git rebase ${name}`, action: () => rebaseOnto(name) },
       '-',
-      { label: 'Push', action: () => pushBranch(name) },
+      { label: 'Push', cmd: b.upstream ? 'git push' : `git push -u origin ${name}`, action: () => pushBranch(name) },
       b.upstream && { label: `Pull (fast-forward) desde ${b.upstream}`, action: () => b.current ? pull() : op('Actualizando…', ['fetch', b.upstream.split('/')[0], `${b.upstream.split('/').slice(1).join('/')}:${name}`]) },
       '-',
-      { label: 'Nueva rama desde aquí…', action: () => createBranch(name) },
+      { label: 'Nueva rama desde aquí…', cmd: `git checkout -b <nombre> ${name}`, action: () => createBranch(name) },
       { label: 'Crear tag aquí…', action: () => createTag(hash) },
-      { label: 'Renombrar…', action: () => renameBranch(name) },
+      { label: 'Renombrar…', cmd: `git branch -m ${name} <nuevo>`, action: () => renameBranch(name) },
       { label: 'Comparar con HEAD', action: () => startCompare(name, 'HEAD'), disabled: b.current },
       { label: 'Copiar nombre', action: () => bridge.copy(name) },
       '-',
-      { label: 'Eliminar rama…', danger: true, action: () => deleteBranch(name), disabled: b.current },
+      { label: 'Eliminar rama…', cmd: `git branch -d ${name}`, danger: true, action: () => deleteBranch(name), disabled: b.current },
     ]);
   } else if (kind === 'remote') {
     showMenu(e, [
       { header: name },
-      { label: 'Checkout (crear rama local)', action: () => checkoutRemote(name) },
-      cur && { label: `Merge en «${cur}»`, action: () => mergeRef(name) },
-      cur && { label: `Rebase «${cur}» sobre esta`, action: () => rebaseOnto(name) },
+      { label: 'Checkout (crear rama local)', cmd: `git checkout --track ${name}`, action: () => checkoutRemote(name) },
+      cur && { label: `Merge en «${cur}»`, cmd: `git merge ${name}`, action: () => mergeRef(name) },
+      cur && { label: `Rebase «${cur}» sobre esta`, cmd: `git rebase ${name}`, action: () => rebaseOnto(name) },
       { label: 'Comparar con HEAD', action: () => startCompare(name, 'HEAD') },
       { label: 'Copiar nombre', action: () => bridge.copy(name) },
       '-',
-      { label: 'Eliminar rama remota…', danger: true, action: () => deleteRemoteBranch(name) },
+      { label: 'Eliminar rama remota…', cmd: `git push ${name.split('/')[0]} --delete ${name.split('/').slice(1).join('/')}`, danger: true, action: () => deleteRemoteBranch(name) },
     ]);
   } else if (kind === 'tag') {
     showMenu(e, [
       { header: name },
-      { label: 'Checkout (HEAD desacoplado)', action: () => checkoutCommit(name) },
+      { label: 'Checkout (HEAD desacoplado)', cmd: `git checkout --detach ${name}`, action: () => checkoutCommit(name) },
       { label: 'Nueva rama desde este tag…', action: () => createBranch(name) },
-      { label: 'Push tag', action: () => pushTag(name), disabled: !S.remotes.length },
+      { label: 'Push tag', cmd: `git push origin refs/tags/${name}`, action: () => pushTag(name), disabled: !S.remotes.length },
       { label: 'Comparar con HEAD', action: () => startCompare(name, 'HEAD') },
       { label: 'Copiar nombre', action: () => bridge.copy(name) },
       '-',
-      { label: 'Eliminar tag local', danger: true, action: async () => { if (await confirmBox('Eliminar tag', `¿Eliminar el tag «${name}»?`, 'Eliminar', true)) op('Eliminando…', ['tag', '-d', name]); } },
+      { label: 'Eliminar tag local', cmd: `git tag -d ${name}`, danger: true, action: async () => { if (await confirmBox('Eliminar tag', `¿Eliminar el tag «${name}»?`, 'Eliminar', true)) op('Eliminando…', ['tag', '-d', name]); } },
     ]);
   } else if (kind === 'stash') {
     showMenu(e, [
       { header: name },
-      { label: 'Aplicar', action: () => op('Aplicando stash…', ['stash', 'apply', name]) },
-      { label: 'Pop (aplicar y eliminar)', action: () => op('Aplicando stash…', ['stash', 'pop', name]) },
+      { label: 'Aplicar', cmd: `git stash apply ${name}`, action: () => op('Aplicando stash…', ['stash', 'apply', name]) },
+      { label: 'Pop (aplicar y eliminar)', cmd: `git stash pop ${name}`, action: () => op('Aplicando stash…', ['stash', 'pop', name]) },
       '-',
-      { label: 'Eliminar stash…', danger: true, action: async () => { if (await confirmBox('Eliminar stash', `¿Eliminar ${name}? No se puede deshacer.`, 'Eliminar', true)) op('Eliminando…', ['stash', 'drop', name]); } },
+      { label: 'Eliminar stash…', cmd: `git stash drop ${name}`, danger: true, action: async () => { if (await confirmBox('Eliminar stash', `¿Eliminar ${name}? No se puede deshacer.`, 'Eliminar', true)) op('Eliminando…', ['stash', 'drop', name]); } },
     ]);
   }
 });
@@ -633,10 +642,10 @@ $('#rows').addEventListener('contextmenu', (e) => {
   if (!c) return;
   if (c.wip) {
     showMenu(e, [
-      { label: 'Preparar todo (stage all)', action: () => op('Preparando…', ['add', '-A']) },
-      { label: 'Guardar en stash…', action: stashSave },
+      { label: 'Preparar todo (stage all)', cmd: 'git add -A', action: () => op('Preparando…', ['add', '-A']) },
+      { label: 'Guardar en stash…', cmd: 'git stash push -u', action: stashSave },
       '-',
-      { label: 'Descartar TODOS los cambios…', danger: true, action: discardAll },
+      { label: 'Descartar TODOS los cambios…', cmd: 'git reset --hard && git clean -fd', danger: true, action: discardAll },
     ]);
     return;
   }
@@ -644,20 +653,20 @@ $('#rows').addEventListener('contextmenu', (e) => {
   const branchesHere = (S.refsByHash.get(c.hash) || []).filter((r) => r.type === 'head' && !r.current);
   showMenu(e, [
     { header: `${shortSha(c.hash)} · ${c.subject}` },
-    ...branchesHere.map((r) => ({ label: `Checkout «${r.name}»`, action: () => checkoutBranch(r.name) })),
-    { label: 'Checkout de este commit (desacoplado)', action: () => checkoutCommit(c.hash) },
-    { label: 'Crear rama aquí…', action: () => createBranch(c.hash) },
-    { label: 'Crear tag aquí…', action: () => createTag(c.hash) },
+    ...branchesHere.map((r) => ({ label: `Checkout «${r.name}»`, cmd: `git checkout ${r.name}`, action: () => checkoutBranch(r.name) })),
+    { label: 'Checkout de este commit (desacoplado)', cmd: `git checkout --detach ${shortSha(c.hash)}`, action: () => checkoutCommit(c.hash) },
+    { label: 'Crear rama aquí…', cmd: `git checkout -b <nombre> ${shortSha(c.hash)}`, action: () => createBranch(c.hash) },
+    { label: 'Crear tag aquí…', cmd: `git tag <nombre> ${shortSha(c.hash)}`, action: () => createTag(c.hash) },
     '-',
-    S.headHash && { label: 'Cherry-pick en la rama actual', action: () => cherryPick(c), disabled: c.hash === S.headHash },
-    S.headHash && { label: 'Revertir este commit', action: () => revertCommit(c) },
-    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — soft`, action: () => resetTo(c.hash, 'soft') },
-    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — mixed`, action: () => resetTo(c.hash, 'mixed') },
-    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — hard…`, danger: true, action: () => resetTo(c.hash, 'hard') },
+    S.headHash && { label: 'Cherry-pick en la rama actual', cmd: `git cherry-pick ${shortSha(c.hash)}`, action: () => cherryPick(c), disabled: c.hash === S.headHash },
+    S.headHash && { label: 'Revertir este commit', cmd: `git revert ${shortSha(c.hash)}`, action: () => revertCommit(c) },
+    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — soft`, cmd: `git reset --soft ${shortSha(c.hash)}`, action: () => resetTo(c.hash, 'soft') },
+    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — mixed`, cmd: `git reset --mixed ${shortSha(c.hash)}`, action: () => resetTo(c.hash, 'mixed') },
+    S.headHash && { label: `Reset de «${S.headBranch || 'HEAD'}» aquí — hard…`, cmd: `git reset --hard ${shortSha(c.hash)}`, danger: true, action: () => resetTo(c.hash, 'hard') },
     '-',
-    sel && { label: `Comparar con ${shortSha(sel)} (seleccionado)`, action: () => startCompare(sel, c.hash) },
-    { label: 'Comparar con HEAD', action: () => startCompare(c.hash, 'HEAD'), disabled: c.hash === S.headHash },
-    { label: 'Comparar con directorio de trabajo', action: () => startCompare(c.hash, null) },
+    sel && { label: `Comparar con ${shortSha(sel)} (seleccionado)`, cmd: `git diff ${shortSha(sel)} ${shortSha(c.hash)}`, action: () => startCompare(sel, c.hash) },
+    { label: 'Comparar con HEAD', cmd: `git diff ${shortSha(c.hash)} HEAD`, action: () => startCompare(c.hash, 'HEAD'), disabled: c.hash === S.headHash },
+    { label: 'Comparar con directorio de trabajo', cmd: `git diff ${shortSha(c.hash)}`, action: () => startCompare(c.hash, null) },
     '-',
     { label: 'Copiar SHA', action: () => bridge.copy(c.hash) },
     { label: 'Copiar mensaje', action: () => bridge.copy(c.subject) },
@@ -795,9 +804,9 @@ function showWip() {
   S.view = { kind: 'wip' };
   const st = S.status;
   const unstagedHtml = st.unstaged.map((f) => fileRow(f, `<span class="acts">
-      ${f.conflict ? '<button data-act="resolve" title="Marcar como resuelto (stage)">✓</button>' : '<button data-act="stage" title="Preparar (stage)">+</button>'}
-      <button class="danger" data-act="discard" title="Descartar cambios">⟲</button></span>`, 'data-area="unstaged"')).join('');
-  const stagedHtml = st.staged.map((f) => fileRow(f, '<span class="acts"><button data-act="unstage" title="Quitar de staging">−</button></span>', 'data-area="staged"')).join('');
+      ${f.conflict ? '<button data-act="resolve" title="Marcar como resuelto (stage) — git add">✓</button>' : '<button data-act="stage" title="Preparar (stage) — git add">+</button>'}
+      <button class="danger" data-act="discard" title="Descartar cambios — ${f.untracked ? 'git clean -f' : 'git restore'}">⟲</button></span>`, 'data-area="unstaged"')).join('');
+  const stagedHtml = st.staged.map((f) => fileRow(f, '<span class="acts"><button data-act="unstage" title="Quitar de staging — git restore --staged">−</button></span>', 'data-area="staged"')).join('');
   const merging = S.repoState === 'merge';
   $('#detail').innerHTML = `
     <div class="d-section" style="border-top:0">Sin preparar <span class="stat">${st.unstaged.length}</span><span class="grow"></span>
@@ -811,6 +820,7 @@ function showWip() {
       <textarea id="c-desc" placeholder="Descripción (opcional)">${esc(S.draft.desc)}</textarea>
       <div class="row2"><label><input type="checkbox" id="c-amend" ${S.draft.amend ? 'checked' : ''} ${S.headHash ? '' : 'disabled'}> Modificar último commit (amend)</label></div>
       <button class="primary" id="c-commit">${commitLabel()}</button>
+      <code class="learn-cmd" id="c-cmd"></code>
       <div class="guardian-note"><img src="icon.png" alt=""> Pusky revisará tus cambios antes del commit.</div>
     </div>`;
   updateCommitBtn();
@@ -825,6 +835,16 @@ function updateCommitBtn() {
   b.textContent = commitLabel();
   const merging = S.repoState === 'merge';
   b.disabled = !(S.draft.amend || (S.status.staged.length && (S.draft.summary.trim() || merging)));
+  const cc = $('#c-cmd');
+  if (cc) {
+    const sum = S.draft.summary.trim();
+    const args = ['commit'];
+    if (sum) args.push('-m', sum + (S.draft.desc.trim() ? '\n…' : ''));
+    else if (S.draft.amend || merging) args.push('--no-edit');
+    else args.push('-m', '<mensaje>');
+    if (S.draft.amend) args.push('--amend');
+    cc.textContent = '$ ' + Learn.format(args);
+  }
 }
 
 $('#detail').addEventListener('input', (e) => {
@@ -918,6 +938,46 @@ $('#detail').addEventListener('click', async (e) => {
     else if (list === 'compare') openDiff({ kind: 'compare', a: v.a, b: v.b, aLabel: v.aLabel, bLabel: v.bLabel, file: { path, orig } });
   }
 });
+
+// ============================================================ modo aprendizaje
+const TOOLBAR_CMDS = {
+  fetch: 'git fetch --all --prune --tags', pull: 'git pull --no-rebase', push: 'git push',
+  branch: 'git checkout -b <nombre>', stash: 'git stash push -u', pop: 'git stash pop', refresh: 'git status, git log…',
+};
+function applyLearn() {
+  document.body.classList.toggle('learning', S.learn);
+  $('#btn-learn').classList.toggle('on', S.learn);
+  $('#learn-panel').hidden = !S.learn;
+  document.querySelectorAll('#toolbar [data-cmd]').forEach((b) => {
+    const base = b.dataset.baseTitle ?? (b.dataset.baseTitle = b.title);
+    const cmd = TOOLBAR_CMDS[b.dataset.cmd];
+    b.title = S.learn && cmd ? `${base}\n$ ${cmd}` : base;
+  });
+  if (S.view.kind === 'wip') updateCommitBtn();
+  scheduleDraw();
+}
+function toggleLearn() {
+  S.learn = !S.learn;
+  localStorage.setItem('learn', S.learn ? '1' : '0');
+  applyLearn();
+  if (S.learn) toast('Modo aprendizaje activado: verás el comando de Git detrás de cada acción y una explicación abajo.', 'info', 5000);
+}
+function learnLog(args, ok, auto = false) {
+  if (!S.learn) return;
+  const el = document.createElement('div');
+  el.className = 'lp-item' + (ok ? '' : ' fail');
+  const t = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  const exp = Learn.explain(args);
+  el.innerHTML = `<div class="lp-line"><code>$ ${esc(Learn.format(args))}</code>${auto ? '<span class="lp-tag">automático</span>' : ''}${ok ? '' : '<span class="lp-tag err">falló</span>'}<span class="lp-time">${t}</span></div>${exp ? `<div class="lp-exp">${esc(exp)}</div>` : ''}`;
+  const list = $('#lp-list');
+  const empty = list.querySelector('.lp-empty');
+  if (empty) empty.remove();
+  list.prepend(el);
+  while (list.children.length > 80) list.lastChild.remove();
+}
+$('#btn-learn').onclick = toggleLearn;
+$('#lp-clear').onclick = () => { $('#lp-list').innerHTML = '<div class="lp-empty">Aquí aparecerán los comandos de Git que ejecute GitPusky.</div>'; };
+$('#lp-close').onclick = toggleLearn;
 
 // ============================================================ Pusky guardián
 const GUARDIAN_MAX_DIFF = 20 * 1024 * 1024;
@@ -1304,7 +1364,9 @@ async function cleanupBranches() {
   setBusy('Eliminando ramas…');
   const errors = [];
   for (const b of chosen) {
-    const res = await bridge.git(['branch', merged.has(b.name) ? '-d' : '-D', b.name]);
+    const bargs = ['branch', merged.has(b.name) ? '-d' : '-D', b.name];
+    const res = await bridge.git(bargs);
+    learnLog(bargs, res.ok);
     if (!res.ok) errors.push(`${b.name}: ${cleanErr(res.stderr)}`);
   }
   setBusy(null);
@@ -1381,6 +1443,7 @@ const commands = {
   pop: stashPop,
   search: () => $('#search').focus(),
   reveal: () => bridge.reveal(),
+  learn: () => toggleLearn(),
   focus: async () => {
     if (!S.repo || S.busy || $('#modal-root').children.length) return;
     await loadAll();
@@ -1389,7 +1452,7 @@ const commands = {
 };
 document.querySelectorAll('[data-cmd]').forEach((b) => { b.onclick = () => { if (S.repo) commands[b.dataset.cmd](); }; });
 bridge.onMenu((cmd) => {
-  if (!S.repo && !['open', 'clone'].includes(cmd)) return;
+  if (!S.repo && !['open', 'clone', 'learn'].includes(cmd)) return;
   if (commands[cmd]) commands[cmd]();
 });
 
@@ -1414,6 +1477,7 @@ document.querySelectorAll('.resizer').forEach((rz) => {
 });
 
 // ============================================================ inicio
+applyLearn();
 (async function init() {
   const last = localStorage.getItem('lastRepo');
   if (last) {

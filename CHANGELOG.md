@@ -1,5 +1,16 @@
 # Cambios
 
+## [1.2.0] - 2026-12-07
+
+### Añadido
+- **Modo aprendizaje** (botón 🎓 Aprender, o ⇧⌘A / Ctrl+Shift+A). Al activarlo:
+  - Cada opción de los menús contextuales muestra el comando de Git que ejecuta.
+  - Los botones de la barra superior lo muestran al pasar el mouse.
+  - La caja de commit muestra en vivo el `git commit` que se va a ejecutar.
+  - Un panel abajo, "Lo que hizo Git", registra cada comando ejecutado con una explicación en español. También registra los fetch automáticos y marca los que fallaron.
+
+  La preferencia se recuerda entre sesiones.
+
 ## [1.1.0] - 2026-12-07
 
 ### Añadido

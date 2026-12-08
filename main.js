@@ -157,6 +157,8 @@ function buildMenu() {
     {
       label: 'Ver',
       submenu: [
+        { label: 'Modo aprendizaje', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('learn') },
+        { type: 'separator' },
         { role: 'toggleDevTools', label: 'Herramientas de desarrollo' },
         { type: 'separator' },
         { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },

@@ -44,6 +44,7 @@ Para reinstalar en Mac:
 - `renderer/graph.js`: cálculo de carriles y dibujo del grafo en canvas.
 - `renderer/diff.js`: lectura de diffs unificados y vistas dividida y unificada.
 - `renderer/guardian.js`: Pusky guardián. Detecta secretos, archivos sensibles y archivos grandes antes del commit, y credenciales en las URLs de los remotos. Es un módulo puro, que se puede probar con `node`.
+- `renderer/learn.js`: modo aprendizaje. `format(args)` muestra un comando como en la terminal y `explain(args)` lo explica en español. Si agregas una acción nueva que ejecute git, ponle `cmd` en su opción de menú, pásala por `op()` (o llama a `learnLog`) y agrega su explicación en `explain` si el comando es nuevo.
 - `scripts/captura.js`: herramienta de desarrollo para capturas sin pantalla. No se empaqueta.
 
 ## Pruebas
