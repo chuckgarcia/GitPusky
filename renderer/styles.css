@@ -328,3 +328,25 @@ body.learning .learn-cmd { display: block; }
 .st-note.ok { background: rgba(94, 209, 122, .15); color: var(--green); }
 .st-sum { margin: 10px 0 0 !important; font-size: 12px; }
 .stash-modal .learn-cmd { margin-top: 8px; }
+
+/* ---------- .gitignore ---------- */
+.gi-hint { display: flex; align-items: center; gap: 8px; margin: 10px 12px 0; padding: 8px 10px; border-radius: 6px; background: var(--bg-3); font-size: 12px; color: var(--muted); }
+.gi-hint img { width: 22px; height: 22px; flex: none; }
+.gi-hint code, .gi-modal code { font-family: var(--mono); background: var(--bg-3); padding: 0 4px; border-radius: 3px; color: var(--text); }
+.modal.gi-modal { width: 960px; max-width: calc(100vw - 40px); }
+.modal-back:has(.gi-modal) { padding-top: 50px; }
+.gi-new { font-size: 10px; padding: 1px 6px; border-radius: 6px; background: rgba(94, 209, 122, .2); color: var(--green); vertical-align: middle; }
+.gi-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.gi-chip { background: var(--bg-3); border: 1px solid var(--border); border-radius: 14px; padding: 3px 10px; font-size: 12px; }
+.gi-chip:hover { border-color: var(--accent); }
+.gi-chip.sug { border-color: #2f6a8f; }
+.gi-chip span { font-size: 10px; color: var(--accent); }
+.gi-chip.done { opacity: .5; }
+.gi-cols { display: grid; grid-template-columns: 1.1fr 1fr; gap: 12px; }
+#gi-text { height: 380px; resize: none; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; overflow: auto; }
+.gi-prev { border: 1px solid var(--border); border-radius: 6px; background: var(--bg); height: 380px; overflow-y: auto; }
+.gi-cap { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 8px 10px 4px; }
+.gi-sec { padding: 6px 10px 2px; font-size: 12px; color: var(--text); }
+.gi-sec.warn { color: var(--yellow); margin-top: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
+.gi-item { padding: 1px 10px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gi-item .dir { color: var(--muted); }

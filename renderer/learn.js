@@ -4,6 +4,8 @@
 
   // Muestra un comando como se escribiría en la terminal
   function format(args) {
+    if (args[0] === 'add-to-gitignore') return args.slice(1).map((r) => `echo "${r}" >> .gitignore`).join(' && ');
+    if (args[0] === 'edit-gitignore') return '(editar .gitignore)';
     const q = (a) => {
       if (a.includes('\n')) a = a.split('\n')[0] + ' …';
       if (a.length > 60) a = a.slice(0, 57) + '…';
@@ -16,6 +18,8 @@
 
   function explain(args) {
     const [cmd, ...rest] = args;
+    if (cmd === 'add-to-gitignore') return 'Agrega reglas al archivo .gitignore: Git deja de mostrar como "nuevos" los archivos que coinciden. No es un comando de Git; GitPusky edita el archivo.';
+    if (cmd === 'edit-gitignore') return 'Guarda el .gitignore. Haz commit de él para que las reglas apliquen a todos los que usan el repositorio.';
     const sub = rest.find((a) => !a.startsWith('-'));
     switch (cmd) {
       case 'fetch':
@@ -40,7 +44,7 @@
         return has(rest, '--staged') ? 'Quita el archivo de staging. Tus cambios siguen en el archivo; solo dejan de estar preparados.'
           : 'Descarta los cambios del archivo y lo deja como estaba en el último commit. Esos cambios se pierden.';
       case 'rm':
-        return has(rest, '--cached') ? 'Deja de preparar el archivo para el commit, sin borrarlo de tu disco.' : 'Borra el archivo y prepara ese borrado.';
+        return has(rest, '--cached') ? 'Quita el archivo del repositorio (deja de seguirlo) sin borrarlo de tu disco. En el próximo commit queda registrado como eliminado del repo.' : 'Borra el archivo y prepara ese borrado.';
       case 'clean':
         return 'Borra archivos que Git no está siguiendo (archivos nuevos que nunca se agregaron). No se pueden recuperar.';
       case 'reset':

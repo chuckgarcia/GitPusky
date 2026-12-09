@@ -12,5 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   git: (args) => ipcRenderer.invoke('git', args),
   copy: (text) => ipcRenderer.invoke('clipboard', text),
   reveal: (rel) => ipcRenderer.invoke('reveal', rel),
+  gitignoreRead: () => ipcRenderer.invoke('gitignore:read'),
+  gitignoreWrite: (content) => ipcRenderer.invoke('gitignore:write', content),
+  repoMarkers: () => ipcRenderer.invoke('repo:markers'),
   onMenu: (cb) => ipcRenderer.on('menu', (_e, cmd) => cb(cmd)),
 });

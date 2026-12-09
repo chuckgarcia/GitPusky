@@ -227,6 +227,7 @@ $('#btn-repo').onclick = async (e) => {
     { label: 'Clonar…', action: cloneRepo },
     { label: 'Nuevo repositorio…', action: async () => openResult(await bridge.initRepo()) },
     S.repo && { label: 'Mostrar en Finder', action: () => bridge.reveal() },
+    S.repo && { label: 'Editar .gitignore…', action: () => openGitignoreEditor() },
     list.length > 0 && '-',
     list.length > 0 && { header: 'Recientes' },
     ...list.filter((p) => p !== S.repo).slice(0, 8).map((p) => ({ label: p.split('/').pop() + '  —  ' + p, action: async () => openResult(await bridge.openRepo(p)) })),
@@ -337,7 +338,7 @@ async function loadAll() {
 
 async function loadOnce() {
   const g = (args) => bridge.git(args);
-  const [headR, shaR, refsR, stashR, statusR, remotesR, state] = await Promise.all([
+  const [headR, shaR, refsR, stashR, statusR, remotesR, state, gi] = await Promise.all([
     g(['symbolic-ref', '--short', '-q', 'HEAD']),
     g(['rev-parse', '--verify', '-q', 'HEAD']),
     g(['for-each-ref', '--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)', 'refs/heads', 'refs/remotes', 'refs/tags']),
@@ -345,6 +346,7 @@ async function loadOnce() {
     g(['status', '--porcelain=v1', '-z', '-uall']),
     g(['remote']),
     bridge.repoState(),
+    bridge.gitignoreRead(),
   ]);
   S.headHash = shaR.ok ? shaR.stdout.trim() : null;
   S.headBranch = headR.ok && headR.stdout.trim() ? headR.stdout.trim() : null;
@@ -353,6 +355,7 @@ async function loadOnce() {
   S.status = parseStatus(statusR.stdout);
   S.remotes = remotesR.stdout.split('\n').filter(Boolean);
   S.repoState = state;
+  S.hasGitignore = !!(gi && gi.exists);
 
   let commits = [];
   if (S.headHash || S.branches.length || S.remoteBranches.length) {
@@ -815,6 +818,7 @@ function showWip() {
   const stagedHtml = st.staged.map((f) => fileRow(f, '<span class="acts"><button data-act="unstage" title="Quitar de staging — git restore --staged">−</button></span>', selAttr('staged', f))).join('');
   const merging = S.repoState === 'merge';
   $('#detail').innerHTML = `
+    ${!S.hasGitignore && st.unstaged.some((f) => f.untracked) ? `<div class="gi-hint"><img src="icon.png" alt=""><span>Este repositorio no tiene <code>.gitignore</code>. <span class="link-txt" data-act="gi-create">Crear uno con plantillas sugeridas</span></span></div>` : ''}
     <div class="d-section" style="border-top:0">Sin preparar <span class="stat">${st.unstaged.length}</span><span class="grow"></span>
       ${st.unstaged.length ? '<button class="mini-btn" data-act="stage-all">Preparar todo</button>' : ''}</div>
     ${st.unstaged.length + st.staged.length > 1 ? `<div class="sel-hint">${S.wipSel.size ? `${S.wipSel.size} seleccionado${S.wipSel.size === 1 ? '' : 's'} · <span class="link-txt" data-act="stash-selected">Guardar en stash</span> · <span class="link-txt" data-act="clear-sel">Quitar selección</span>` : `${MOD}+clic para seleccionar varios archivos`}</div>` : ''}
@@ -887,6 +891,13 @@ $('#detail').addEventListener('contextmenu', (e) => {
     area === 'unstaged' && { label: many ? 'Preparar estos archivos' : 'Preparar', cmd: 'git add -- <archivos>', action: () => op('Preparando…', ['add', '--', ...paths]) },
     area === 'staged' && { label: many ? 'Quitar de staging' : 'Quitar de staging', cmd: 'git restore --staged -- <archivos>', action: () => unstage(paths) },
     !many && area === 'unstaged' && f && { label: 'Descartar cambios…', danger: true, action: () => discardFile(f) },
+    '-',
+    { header: 'Ignorar en .gitignore' },
+    ...(many
+      ? [{ label: `Ignorar estos ${paths.length} archivos`, action: () => ignoreRules(paths.map((p) => '/' + Gitignore.escRule(p))) }]
+      : Gitignore.optionsFor(path).map((o) => ({ label: o.label, cmd: `echo "${o.rule}" >> .gitignore`, action: () => ignoreRules([o.rule]) }))),
+    { label: 'Editar .gitignore…', action: () => openGitignoreEditor() },
+    '-',
     !many && { label: 'Mostrar en Finder', action: () => bridge.reveal(path) },
     !many && { label: 'Copiar ruta', action: () => bridge.copy(path) },
   ]);
@@ -939,6 +950,7 @@ $('#detail').addEventListener('click', async (e) => {
       case 'stage-all': op('Preparando…', ['add', '-A']); return;
       case 'stash-selected': stashSave({ paths: selectedWipPaths() }); return;
       case 'clear-sel': S.wipSel.clear(); showWip(); return;
+      case 'gi-create': openGitignoreEditor(); return;
       case 'stash-restore': restoreFromStash(fileEl); return;
       case 'unstage-all': unstageAll(); return;
       case 'stash-apply': op('Aplicando stash…', ['stash', 'apply', S.view.ref]); return;
@@ -986,6 +998,127 @@ $('#detail').addEventListener('click', async (e) => {
     else if (list === 'compare') openDiff({ kind: 'compare', a: v.a, b: v.b, aLabel: v.aLabel, bLabel: v.bLabel, file: { path, orig } });
   }
 });
+
+// ============================================================ .gitignore
+async function trackedIgnored() {
+  const r = await bridge.git(['ls-files', '-z', '--cached', '--ignored', '--exclude-standard']);
+  return new Set(r.ok ? r.stdout.split('\0').filter(Boolean) : []);
+}
+
+// Después de cambiar el .gitignore: si hay archivos ya seguidos que ahora coinciden, ofrecer dejar de seguirlos
+async function offerUntrack(before) {
+  const after = await trackedIgnored();
+  const nuevos = [...after].filter((p) => !before.has(p));
+  if (!nuevos.length) return;
+  const list = nuevos.slice(0, 12).join('\n') + (nuevos.length > 12 ? `\n… y ${nuevos.length - 12} más` : '');
+  const ok = await modal({
+    title: 'Estos archivos ya están en el repositorio',
+    message: `Ignorar solo afecta a archivos nuevos. Estos ${nuevos.length} archivo${nuevos.length === 1 ? '' : 's'} ya tienen commits, así que Git los seguirá incluyendo:\n\n${list}\n\n¿Dejar de seguirlos? Se quitan del repositorio, pero NO se borran de tu disco. El cambio queda preparado para tu próximo commit.`,
+    ok: 'Dejar de seguirlos', cancel: 'Dejarlos como están',
+  });
+  if (!ok) return;
+  const r = await op('Dejando de seguir…', ['rm', '--cached', '-q', '--', ...nuevos], { quiet: true });
+  if (r.ok) toast('Listo. Haz commit para que el cambio quede en el repositorio.', 'ok', 6000);
+  else toast(cleanErr(r.stderr), 'error');
+}
+
+async function ignoreRules(rules, { header = null, quiet = false } = {}) {
+  const cur = await bridge.gitignoreRead();
+  if (!cur.ok) { toast(cur.error || 'No pude leer el .gitignore.', 'error'); return false; }
+  const before = await trackedIgnored();
+  const m = Gitignore.merge(cur.content, rules, header);
+  if (!m.added.length) { if (!quiet) toast('Esas reglas ya estaban en el .gitignore.'); return true; }
+  const w = await bridge.gitignoreWrite(m.content);
+  if (!w.ok) { toast(w.error || 'No pude guardar el .gitignore.', 'error'); return false; }
+  learnLog(['add-to-gitignore', ...m.added], true);
+  S.wipSel.clear();
+  if (!quiet) toast(`Agregado a .gitignore: ${m.added.join(', ')}`, 'ok');
+  await loadAll();
+  await offerUntrack(before);
+  return true;
+}
+
+async function openGitignoreEditor() {
+  if (!S.repo) return;
+  const cur = await bridge.gitignoreRead();
+  if (!cur.ok) { toast(cur.error || 'No pude leer el .gitignore.', 'error'); return; }
+  const markers = await bridge.repoMarkers();
+  const suggested = new Set(Gitignore.suggest(markers, bridge.platform));
+  let content = cur.content;
+  if (!cur.exists) {
+    // Repo sin .gitignore: empezar con las plantillas sugeridas
+    for (const t of Gitignore.TEMPLATES.filter((x) => suggested.has(x.id))) content = Gitignore.merge(content, t.rules, t.label).content;
+  }
+  const before = await trackedIgnored();
+
+  const saved = await new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    const chips = Gitignore.TEMPLATES.map((t) => `<button class="gi-chip ${suggested.has(t.id) ? 'sug' : ''}" data-tpl="${t.id}" title="${esc(t.rules.join('  '))}">+ ${esc(t.label)}${suggested.has(t.id) ? ' <span>sugerida</span>' : ''}</button>`).join('');
+    back.innerHTML = `<div class="modal gi-modal">
+      <h3>.gitignore ${cur.exists ? '' : '<span class="gi-new">nuevo</span>'}</h3>
+      <p>Cada línea es una regla: <code>*.log</code> ignora por extensión, <code>dist/</code> una carpeta en cualquier nivel, <code>/config.json</code> solo en la raíz, y <code>!archivo</code> hace una excepción. Las líneas con <code>#</code> son comentarios.</p>
+      <div class="gi-chips">${chips}</div>
+      <div class="gi-cols">
+        <textarea id="gi-text" spellcheck="false">${esc(content)}</textarea>
+        <div class="gi-prev"><div class="gi-cap">Vista previa</div><div id="gi-prev-body"><div class="empty-note">Calculando…</div></div></div>
+      </div>
+      <div class="btns"><button class="btn" data-r="0">Cancelar</button><button class="primary" data-r="1">Guardar .gitignore</button></div>
+    </div>`;
+    const ta = back.querySelector('#gi-text');
+    let timer = null, seq = 0;
+    const preview = async () => {
+      const my = ++seq;
+      const rules = ta.value.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l && !l.startsWith('#')).slice(0, 400);
+      const ex = rules.map((r) => '--exclude=' + r);
+      const [un, tr] = rules.length ? await Promise.all([
+        bridge.git(['ls-files', '-z', '--others', '--ignored', '--directory', ...ex]),
+        bridge.git(['ls-files', '-z', '--cached', '--ignored', ...ex]),
+      ]) : [{ stdout: '' }, { stdout: '' }];
+      if (my !== seq) return;
+      const ign = un.stdout.split('\0').filter(Boolean);
+      const trk = tr.stdout.split('\0').filter(Boolean);
+      const li = (arr) => arr.slice(0, 150).map((p) => `<div class="gi-item">${fileLabel(p)}</div>`).join('') + (arr.length > 150 ? `<div class="empty-note">… y ${arr.length - 150} más</div>` : '');
+      back.querySelector('#gi-prev-body').innerHTML =
+        `<div class="gi-sec">Se ignorarán <b>${ign.length}</b> ${ign.length === 1 ? 'elemento' : 'elementos'}</div>${ign.length ? li(ign) : '<div class="empty-note">Ningún archivo nuevo coincide.</div>'}` +
+        (trk.length ? `<div class="gi-sec warn">Ya están en el repositorio (${trk.length})</div><div class="empty-note">Coinciden con las reglas, pero Git los seguirá incluyendo hasta que dejes de seguirlos. Al guardar te ofreceré hacerlo.</div>${li(trk)}` : '');
+    };
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(preview, 350); };
+    const close = (v) => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(null); }
+      if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); close(ta.value); }
+    };
+    back.addEventListener('click', (e) => {
+      if (e.target === back) close(null);
+      const chip = e.target.closest('[data-tpl]');
+      if (chip) {
+        const t = Gitignore.TEMPLATES.find((x) => x.id === chip.dataset.tpl);
+        const m = Gitignore.merge(ta.value, t.rules, t.label);
+        ta.value = m.content;
+        chip.classList.add('done');
+        if (!m.added.length) toast(`Las reglas de ${t.label} ya estaban.`);
+        schedule();
+        return;
+      }
+      const r = e.target.dataset && e.target.dataset.r;
+      if (r === '0') close(null);
+      if (r === '1') close(ta.value);
+    });
+    ta.addEventListener('input', schedule);
+    document.addEventListener('keydown', onKey, true);
+    $('#modal-root').appendChild(back);
+    ta.focus();
+    preview();
+  });
+  if (saved === null) return;
+  const w = await bridge.gitignoreWrite(saved);
+  if (!w.ok) { toast(w.error || 'No pude guardar el .gitignore.', 'error'); return; }
+  learnLog(['edit-gitignore'], true);
+  toast('.gitignore guardado. Recuerda hacer commit de él para que aplique para todos.', 'ok', 6000);
+  await loadAll();
+  await offerUntrack(before);
+}
 
 // ============================================================ modo aprendizaje
 const TOOLBAR_CMDS = {
@@ -1055,6 +1188,14 @@ async function guardianCheck() {
 
   const choice = await guardianModal(findings);
   if (choice === 'commit') return true;
+  if (choice === 'ignore') {
+    const files = [...new Set(findings.filter((f) => f.kind === 'archivo').map((f) => f.path))];
+    const others = [...new Set(findings.filter((f) => f.kind !== 'archivo').map((f) => f.path))].filter((p) => !files.includes(p));
+    await unstage([...files, ...others]);
+    await ignoreRules(files.map((p) => '/' + Gitignore.escRule(p)), { header: 'Archivos sensibles (Pusky guardián)', quiet: true });
+    toast(`Pusky quitó de staging y agregó a .gitignore: ${files.join(', ')}.${others.length ? `\nTambién quitó de staging (sin ignorar): ${others.join(', ')}.` : ''}`, 'ok', 8000);
+    return false;
+  }
   if (choice === 'unstage') {
     const paths = [...new Set(findings.map((f) => f.path))];
     await unstage(paths);
@@ -1087,6 +1228,7 @@ function guardianModal(findings) {
       <div class="btns">
         <button class="btn" data-g="cancel">Cancelar</button>
         <button class="btn" data-g="unstage">Quitar de staging los archivos marcados</button>
+        ${findings.some((f) => f.kind === 'archivo') ? '<button class="btn" data-g="ignore">Quitar y agregar a .gitignore</button>' : ''}
         <button class="primary danger" data-g="commit">Hacer commit de todos modos</button>
       </div></div>`;
     const close = (v) => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
@@ -1813,6 +1955,7 @@ const commands = {
   search: () => $('#search').focus(),
   reveal: () => bridge.reveal(),
   learn: () => toggleLearn(),
+  gitignore: () => openGitignoreEditor(),
   focus: async () => {
     if (!S.repo || S.busy || $('#modal-root').children.length) return;
     await loadAll();

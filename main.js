@@ -124,6 +124,38 @@ ipcMain.handle('repo:state', async () => {
 });
 
 ipcMain.handle('clipboard', (_e, text) => { clipboard.writeText(String(text)); return true; });
+
+// .gitignore: único archivo que la app lee y escribe por su cuenta (solo el de la raíz del repo abierto)
+const GITIGNORE_MAX = 1024 * 1024;
+ipcMain.handle('gitignore:read', () => {
+  if (!currentRepo) return { ok: false, exists: false, content: '' };
+  const f = path.join(currentRepo, '.gitignore');
+  try {
+    const st = fs.statSync(f);
+    if (!st.isFile() || st.size > GITIGNORE_MAX) return { ok: false, exists: true, content: '', error: 'El .gitignore no es un archivo normal o es demasiado grande.' };
+    return { ok: true, exists: true, content: fs.readFileSync(f, 'utf8') };
+  } catch {
+    return { ok: true, exists: false, content: '' };
+  }
+});
+ipcMain.handle('gitignore:write', (_e, content) => {
+  if (!currentRepo) return { ok: false, error: 'No hay repositorio abierto.' };
+  if (typeof content !== 'string' || content.length > GITIGNORE_MAX) return { ok: false, error: 'Contenido inválido.' };
+  const f = path.join(currentRepo, '.gitignore');
+  try {
+    if (fs.existsSync(f) && !fs.lstatSync(f).isFile()) return { ok: false, error: 'El .gitignore no es un archivo normal.' };
+    fs.writeFileSync(f, content.endsWith('\n') || !content ? content : content + '\n', 'utf8');
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+});
+// Qué tipo de proyecto es (para sugerir plantillas): solo revisa si existen ciertos archivos en la raíz
+ipcMain.handle('repo:markers', () => {
+  if (!currentRepo) return [];
+  const names = ['package.json', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'requirements.txt', 'pyproject.toml', 'setup.py', '.vscode', '.idea', 'go.mod', 'Cargo.toml'];
+  return names.filter((n) => fs.existsSync(path.join(currentRepo, n)));
+});
 ipcMain.handle('reveal', (_e, rel) => {
   if (!currentRepo) return;
   const target = rel ? path.join(currentRepo, rel) : currentRepo;
@@ -150,6 +182,7 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Nueva rama…', accelerator: 'CmdOrCtrl+B', click: () => send('branch') },
         { label: 'Buscar commit', accelerator: 'CmdOrCtrl+F', click: () => send('search') },
+        { label: 'Editar .gitignore…', click: () => send('gitignore') },
         { label: 'Mostrar en Finder', click: () => send('reveal') },
       ],
     },

@@ -1,5 +1,20 @@
 # Cambios
 
+## [1.5.0] - 2026-12-09
+
+### Añadido
+- **Ignorar desde el panel de cambios.** Con clic derecho sobre un archivo puedes ignorar ese archivo, todos los de su extensión (`*.log`) o su carpeta. Con varios archivos seleccionados, los ignora todos.
+- **Editor de `.gitignore`** (menú Repositorio → Editar .gitignore…, o el menú del nombre del repositorio):
+  - Plantillas que se combinan sin duplicar reglas: Secretos, Node, Java (Maven y Gradle), Python, Go, Rust, macOS, Windows, VS Code, IntelliJ y Logs.
+  - Plantillas sugeridas según los archivos del proyecto (`package.json`, `pom.xml`…) y tu sistema operativo.
+  - Vista previa en vivo de qué archivos se ignorarán y cuáles ya están en el repositorio. Se guarda con ⌘S / Ctrl+S.
+- **Archivos que ya estaban en el repositorio.** Al agregar una regla que coincide con archivos que ya tienen commits, GitPusky ofrece dejar de seguirlos con `git rm --cached`, sin borrarlos de tu disco.
+- **Pusky guardián:** nueva opción **"Quitar y agregar a .gitignore"** cuando encuentra archivos sensibles como `.env` o llaves.
+- Aviso en el panel de cambios cuando el repositorio no tiene `.gitignore`, con un acceso directo para crearlo con las plantillas sugeridas.
+
+### Seguridad
+- Este es el único archivo que la app escribe por su cuenta, y solo puede leer y escribir el `.gitignore` de la raíz del repositorio abierto.
+
 ## [1.4.0] - 2026-12-09
 
 ### Añadido

@@ -87,6 +87,11 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 - El botón **Stash** abre una ventana para elegir los archivos. También puedes guardar **solo lo preparado**.
 - En el detalle de un stash, el botón ↩ trae un solo archivo de vuelta sin aplicar el resto.
 
+**.gitignore sin complicaciones**
+- Clic derecho sobre un archivo → ignorar ese archivo, su extensión o su carpeta.
+- **Repositorio → Editar .gitignore…** abre un editor con plantillas (Node, Java, Python, macOS, Windows, IDEs, secretos…) y una vista previa de lo que se ignorará.
+- Si ignoras archivos que ya estaban en el repositorio, GitPusky te ofrece dejar de seguirlos sin borrarlos de tu disco.
+
 **Pusky guardián**
 - Antes de cada commit, Pusky revisa lo que vas a subir y avisa si encuentra tokens, claves de API, contraseñas, llaves privadas, archivos `.env` o archivos muy grandes.
 - Puedes cancelar, quitar de staging los archivos marcados o hacer el commit de todos modos.

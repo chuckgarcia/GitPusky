@@ -47,6 +47,7 @@ Para reinstalar en Mac:
 - `renderer/learn.js`: modo aprendizaje. `format(args)` muestra un comando como en la terminal y `explain(args)` lo explica en español. Si agregas una acción nueva que ejecute git, ponle `cmd` en su opción de menú, pásala por `op()` (o llama a `learnLog`) y agrega su explicación en `explain` si el comando es nuevo.
 - `renderer/preview.js`: vista previa. `scenario()` arma el grafo "después" de un merge, fast-forward, rebase o reset a partir del grafo "antes". La recolección de datos (`gatherPreview`) y la ventana (`previewOperation`) están en `app.js`. Los conflictos se calculan con `git merge-tree --write-tree`.
 - **Stash parcial** (`stashSave` y `stashSubsetSafely` en `app.js`): si hay archivos preparados fuera de la selección, no uses `git stash push -- <archivos>` directo, porque también guarda lo preparado de otros archivos. Usa la secuencia `write-tree` → `reset` → `stash push -- …` → `restore --source=<tree> --staged`. `--staged` no sirve con archivos mixtos.
+- `renderer/gitignore.js`: plantillas de `.gitignore`, sugerencias según los archivos del proyecto, `merge()` para agregar reglas sin duplicar y `optionsFor()` para ignorar un archivo, su extensión o su carpeta. La lectura y escritura del archivo pasa por los IPC `gitignore:read` y `gitignore:write` de `main.js`. Es lo **único** que la app escribe directamente, y solo el `.gitignore` de la raíz; no agregues IPC de escritura de archivos más amplios.
 - `scripts/captura.js`: herramienta de desarrollo para capturas sin pantalla. No se empaqueta.
 
 ## Pruebas
