@@ -23,6 +23,7 @@ const S = {
   busy: 0,
   lastFetch: 0, fetching: null,
   learn: localStorage.getItem('learn') === '1',
+  wipSel: new Set(), wipAnchor: null,
 };
 
 if (bridge.platform !== 'darwin') {
@@ -795,22 +796,28 @@ async function showStash(ref, hash) {
         <button class="btn" data-act="stash-apply">Aplicar</button><button class="primary" data-act="stash-pop">Pop</button><button class="btn danger" data-act="stash-drop">Eliminar</button>
       </div></div>
     <div class="d-section">Archivos <span class="stat">${files.length}</span></div>
-    <div class="files" data-list="commit">${files.map((f) => fileRow(f)).join('')}</div>
-    ${untracked.length ? `<div class="d-section">No rastreados <span class="stat">${untracked.length}</span></div><div class="files" data-list="stash-untracked">${untracked.map((f) => fileRow(f)).join('')}</div>` : ''}`;
+    <div class="files" data-list="commit">${files.map((f) => fileRow(f, f.code === 'D' ? '' : '<span class="acts"><button data-act="stash-restore" title="Restaurar solo este archivo a tus cambios">↩</button></span>')).join('')}</div>
+    ${untracked.length ? `<div class="d-section">No rastreados <span class="stat">${untracked.length}</span></div><div class="files" data-list="stash-untracked">${untracked.map((f) => fileRow(f, '<span class="acts"><button data-act="stash-restore" title="Restaurar solo este archivo a tus cambios">↩</button></span>')).join('')}</div>` : ''}
+    <div class="empty-note">Pasa el mouse sobre un archivo y usa ↩ para traer solo ese archivo, sin aplicar todo el stash.</div>`;
 }
 
 // ============================================================ detalle: WIP
 function showWip() {
   S.view = { kind: 'wip' };
   const st = S.status;
+  // Mantener solo la selección de archivos que siguen con cambios
+  const alive = new Set([...st.unstaged.map((f) => 'unstaged|' + f.path), ...st.staged.map((f) => 'staged|' + f.path)]);
+  [...S.wipSel].forEach((k) => { if (!alive.has(k)) S.wipSel.delete(k); });
+  const selAttr = (area, f) => `data-area="${area}"${S.wipSel.has(area + '|' + f.path) ? ' data-sel="1"' : ''}`;
   const unstagedHtml = st.unstaged.map((f) => fileRow(f, `<span class="acts">
       ${f.conflict ? '<button data-act="resolve" title="Marcar como resuelto (stage) — git add">✓</button>' : '<button data-act="stage" title="Preparar (stage) — git add">+</button>'}
-      <button class="danger" data-act="discard" title="Descartar cambios — ${f.untracked ? 'git clean -f' : 'git restore'}">⟲</button></span>`, 'data-area="unstaged"')).join('');
-  const stagedHtml = st.staged.map((f) => fileRow(f, '<span class="acts"><button data-act="unstage" title="Quitar de staging — git restore --staged">−</button></span>', 'data-area="staged"')).join('');
+      <button class="danger" data-act="discard" title="Descartar cambios — ${f.untracked ? 'git clean -f' : 'git restore'}">⟲</button></span>`, selAttr('unstaged', f))).join('');
+  const stagedHtml = st.staged.map((f) => fileRow(f, '<span class="acts"><button data-act="unstage" title="Quitar de staging — git restore --staged">−</button></span>', selAttr('staged', f))).join('');
   const merging = S.repoState === 'merge';
   $('#detail').innerHTML = `
     <div class="d-section" style="border-top:0">Sin preparar <span class="stat">${st.unstaged.length}</span><span class="grow"></span>
       ${st.unstaged.length ? '<button class="mini-btn" data-act="stage-all">Preparar todo</button>' : ''}</div>
+    ${st.unstaged.length + st.staged.length > 1 ? `<div class="sel-hint">${S.wipSel.size ? `${S.wipSel.size} seleccionado${S.wipSel.size === 1 ? '' : 's'} · <span class="link-txt" data-act="stash-selected">Guardar en stash</span> · <span class="link-txt" data-act="clear-sel">Quitar selección</span>` : `${MOD}+clic para seleccionar varios archivos`}</div>` : ''}
     <div class="files" data-list="wip">${unstagedHtml || '<div class="empty-note">Nada por preparar.</div>'}</div>
     <div class="d-section">Preparados <span class="stat">${st.staged.length}</span><span class="grow"></span>
       ${st.staged.length ? '<button class="mini-btn" data-act="unstage-all">Quitar todo</button>' : ''}</div>
@@ -864,6 +871,26 @@ $('#detail').addEventListener('input', (e) => {
   }
   updateCommitBtn();
 });
+$('#detail').addEventListener('contextmenu', (e) => {
+  const fileEl = e.target.closest('.file');
+  if (!fileEl || fileEl.parentElement.dataset.list !== 'wip') return;
+  const area = fileEl.dataset.area, path = fileEl.dataset.path;
+  const key = area + '|' + path;
+  if (!S.wipSel.has(key)) { S.wipSel = new Set([key]); S.wipAnchor = key; showWip(); }
+  const paths = selectedWipPaths();
+  const many = paths.length > 1;
+  const f = (area === 'staged' ? S.status.staged : S.status.unstaged).find((x) => x.path === path);
+  showMenu(e, [
+    { header: many ? `${paths.length} archivos seleccionados` : path },
+    { label: many ? 'Guardar en stash solo estos archivos…' : 'Guardar en stash solo este archivo…', cmd: `git stash push -- ${many ? '<archivos>' : path}`, action: () => stashSave({ paths }) },
+    '-',
+    area === 'unstaged' && { label: many ? 'Preparar estos archivos' : 'Preparar', cmd: 'git add -- <archivos>', action: () => op('Preparando…', ['add', '--', ...paths]) },
+    area === 'staged' && { label: many ? 'Quitar de staging' : 'Quitar de staging', cmd: 'git restore --staged -- <archivos>', action: () => unstage(paths) },
+    !many && area === 'unstaged' && f && { label: 'Descartar cambios…', danger: true, action: () => discardFile(f) },
+    !many && { label: 'Mostrar en Finder', action: () => bridge.reveal(path) },
+    !many && { label: 'Copiar ruta', action: () => bridge.copy(path) },
+  ]);
+});
 $('#detail').addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && (e.target.id === 'c-summary' || e.target.id === 'c-desc')) doCommit();
 });
@@ -910,6 +937,9 @@ $('#detail').addEventListener('click', async (e) => {
       case 'unstage': await unstage([path, ...(f && f.orig ? [f.orig] : [])]); return;
       case 'discard': discardFile(f); return;
       case 'stage-all': op('Preparando…', ['add', '-A']); return;
+      case 'stash-selected': stashSave({ paths: selectedWipPaths() }); return;
+      case 'clear-sel': S.wipSel.clear(); showWip(); return;
+      case 'stash-restore': restoreFromStash(fileEl); return;
       case 'unstage-all': unstageAll(); return;
       case 'stash-apply': op('Aplicando stash…', ['stash', 'apply', S.view.ref]); return;
       case 'stash-pop': op('Aplicando stash…', ['stash', 'pop', S.view.ref]).then((r) => r.ok && select(S.indexByHash.has('WIP') ? 'WIP' : S.headHash)); return;
@@ -931,6 +961,24 @@ $('#detail').addEventListener('click', async (e) => {
     const v = S.view;
     if (list === 'wip') {
       const area = fileEl.dataset.area;
+      const key = area + '|' + path;
+      if (e.metaKey || e.ctrlKey) {
+        if (S.wipSel.has(key)) S.wipSel.delete(key); else S.wipSel.add(key);
+        S.wipAnchor = key;
+        showWip();
+        return;
+      }
+      if (e.shiftKey && S.wipAnchor && S.wipAnchor.split('|')[0] === area) {
+        const listFiles = (area === 'staged' ? S.status.staged : S.status.unstaged).map((x) => area + '|' + x.path);
+        const a = listFiles.indexOf(S.wipAnchor), b = listFiles.indexOf(key);
+        if (a !== -1 && b !== -1) listFiles.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((k) => S.wipSel.add(k));
+        showWip();
+        return;
+      }
+      S.wipSel = new Set([key]);
+      S.wipAnchor = key;
+      $('#detail').querySelectorAll('.file[data-sel]').forEach((x) => x.removeAttribute('data-sel'));
+      fileEl.setAttribute('data-sel', '1');
       const f = (area === 'staged' ? S.status.staged : S.status.unstaged).find((x) => x.path === path);
       openDiff({ kind: area, file: f });
     } else if (list === 'commit') openDiff({ kind: 'commit', hash: v.hash, parent: v.parent, file: { path, orig } });
@@ -942,7 +990,7 @@ $('#detail').addEventListener('click', async (e) => {
 // ============================================================ modo aprendizaje
 const TOOLBAR_CMDS = {
   fetch: 'git fetch --all --prune --tags', pull: 'git pull --no-rebase', push: 'git push',
-  branch: 'git checkout -b <nombre>', stash: 'git stash push -u', pop: 'git stash pop', refresh: 'git status, git log…',
+  branch: 'git checkout -b <nombre>', stash: 'git stash push [-u] [-- <archivos>]', pop: 'git stash pop', refresh: 'git status, git log…',
 };
 function applyLearn() {
   document.body.classList.toggle('learning', S.learn);
@@ -1598,15 +1646,154 @@ function push() {
   if (!S.headBranch) { toast('HEAD está desacoplado: cambia a una rama para hacer push.', 'error'); return; }
   pushBranch(S.headBranch);
 }
-async function stashSave() {
-  if (!S.status.staged.length && !S.status.unstaged.length) { toast('No hay cambios que guardar.'); return; }
-  const v = await modal({ title: 'Guardar en stash', fields: [{ name: 'msg', label: 'Descripción (opcional)', placeholder: 'WIP: …' }, { name: 'u', label: 'Incluir archivos sin rastrear', type: 'checkbox', value: true }], ok: 'Guardar' });
-  if (!v) return;
-  const args = ['stash', 'push'];
-  if (v.u) args.push('-u');
-  if (v.msg.trim()) args.push('-m', v.msg.trim());
-  op('Guardando stash…', args, { ok: 'Cambios guardados en stash' });
+function selectedWipPaths() {
+  return [...new Set([...S.wipSel].map((k) => k.slice(k.indexOf('|') + 1)))];
 }
+
+// Ventana de stash: elegir qué archivos guardar (git stash push -- <archivos>) o solo lo preparado (--staged)
+async function stashSave({ paths } = {}) {
+  const st = S.status;
+  if (!st.staged.length && !st.unstaged.length) { toast('No hay cambios que guardar.'); return; }
+  if (S.repoState || st.conflicts) { toast('No se puede hacer stash mientras hay un merge, rebase o conflictos pendientes.', 'error'); return; }
+  // Un archivo por ruta, con sus marcas
+  const byPath = new Map();
+  for (const f of st.staged) byPath.set(f.path, { path: f.path, orig: f.orig || null, code: f.code, staged: true, unstaged: false, untracked: false });
+  for (const f of st.unstaged) {
+    const x = byPath.get(f.path) || { path: f.path, orig: null, code: f.code, staged: false, unstaged: false, untracked: false };
+    x.unstaged = true; x.untracked = !!f.untracked;
+    byPath.set(f.path, x);
+  }
+  const files = [...byPath.values()];
+  const chosen = new Set(paths && paths.length ? paths : files.map((f) => f.path));
+  let stagedOnly = false;
+  // git stash push --staged falla (y deja el stash creado) si un archivo tiene parte preparada y parte sin preparar
+  const mixed = files.filter((f) => f.staged && f.unstaged).map((f) => f.path);
+  const stagedOnlyOk = st.staged.length > 0 && mixed.length === 0;
+
+  const v = await new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    const build = () => {
+      const sel = files.filter((f) => chosen.has(f.path));
+      const all = sel.length === files.length;
+      const args = ['stash', 'push'];
+      if (stagedOnly) args.push('--staged');
+      else if (sel.some((f) => f.untracked)) args.push('-u');
+      const msg = (back.querySelector('#st-msg') || {}).value || '';
+      if (msg.trim()) args.push('-m', msg.trim());
+      if (!stagedOnly && !all) args.push('--', ...sel.flatMap((f) => f.orig ? [f.orig, f.path] : [f.path]));
+      return { sel, args, all };
+    };
+    const render = () => {
+      const { sel, args } = build();
+      const n = stagedOnly ? st.staged.length : sel.length;
+      const rest = files.length - (stagedOnly ? files.filter((f) => f.staged && !f.unstaged).length : sel.length);
+      const rows = files.map((f) => {
+        const on = stagedOnly ? f.staged : chosen.has(f.path);
+        const notes = [
+          f.staged && f.unstaged ? '<span class="st-note" title="Tiene una parte preparada y otra sin preparar: el stash se lleva las dos.">mixto</span>' : '',
+          f.untracked ? '<span class="st-note">nuevo</span>' : f.staged && !f.unstaged ? '<span class="st-note ok">preparado</span>' : '',
+        ].join('');
+        return `<label class="st-row ${stagedOnly ? 'dis' : ''}"><input type="checkbox" data-p="${esc(f.path)}" ${on ? 'checked' : ''} ${stagedOnly ? 'disabled' : ''}>
+          <span class="st st-${esc(f.untracked ? '?' : f.code)}">${f.untracked ? '+' : esc(f.code)}</span><span class="fname">${f.orig ? fileLabel(f.orig) + ' → ' : ''}${fileLabel(f.path)}</span>${notes}</label>`;
+      }).join('');
+      const listEl = back.querySelector('.st-list');
+      const keepScroll = listEl ? listEl.scrollTop : 0;
+      const msgVal = (back.querySelector('#st-msg') || {}).value || '';
+      back.innerHTML = `<div class="modal stash-modal">
+        <h3>Guardar en stash</h3>
+        <div class="st-tools">
+          <button class="mini-btn" data-t="all" ${stagedOnly ? 'disabled' : ''}>Todos</button>
+          <button class="mini-btn" data-t="none" ${stagedOnly ? 'disabled' : ''}>Ninguno</button>
+          <label class="st-staged" title="${stagedOnlyOk ? 'Guarda solo los cambios preparados' : mixed.length ? 'No disponible: ' + esc(mixed.join(', ')) + ' tiene cambios preparados y sin preparar a la vez' : 'No hay cambios preparados'}"><input type="checkbox" data-t="staged" ${stagedOnly ? 'checked' : ''} ${stagedOnlyOk ? '' : 'disabled'}> Solo lo preparado (staged)</label>
+        </div>
+        <div class="st-list">${rows}</div>
+        <div class="fld" style="margin-top:12px"><label>Descripción (para reconocerlo después)</label>
+          <input id="st-msg" type="text" spellcheck="false" placeholder="Ej.: cambio B, para después del build" value="${esc(msgVal)}"></div>
+        <p class="st-sum">${n ? `Se guardarán <b>${n}</b> archivo${n === 1 ? '' : 's'} en el stash${rest > 0 ? `; ${rest} seguirá${rest === 1 ? '' : 'n'} en tus cambios` : ''}.` : 'Elige al menos un archivo.'}
+          ${!stagedOnly && sel.some((f) => f.staged && f.unstaged) ? '<br>Los archivos marcados como <i>mixto</i> se guardan completos (su parte preparada y la que no).' : ''}</p>
+        <code class="learn-cmd">$ ${esc(Learn.format(args))}</code>
+        <div class="btns"><button class="btn" data-r="0">Cancelar</button><button class="primary" data-r="1" ${n ? '' : 'disabled'}>Guardar en stash</button></div>
+      </div>`;
+      const nl = back.querySelector('.st-list');
+      if (nl) nl.scrollTop = keepScroll;
+    };
+    const close = (val) => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(val); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(null); }
+      if (e.key === 'Enter' && e.target.id === 'st-msg') { e.preventDefault(); const b = back.querySelector('[data-r="1"]'); if (!b.disabled) close(build()); }
+    };
+    back.addEventListener('click', (e) => {
+      if (e.target === back) close(null);
+      const t = e.target.dataset || {};
+      if (t.r === '0') close(null);
+      if (t.r === '1' && !e.target.disabled) close(build());
+      if (t.t === 'all') { files.forEach((f) => chosen.add(f.path)); render(); }
+      if (t.t === 'none') { chosen.clear(); render(); }
+    });
+    back.addEventListener('change', (e) => {
+      const t = e.target.dataset || {};
+      if (t.p !== undefined) { if (e.target.checked) chosen.add(t.p); else chosen.delete(t.p); render(); }
+      if (t.t === 'staged') { stagedOnly = e.target.checked && stagedOnlyOk; render(); }
+    });
+    back.addEventListener('input', (e) => {
+      if (e.target.id === 'st-msg') { const c = back.querySelector('.learn-cmd'); if (c) c.textContent = '$ ' + Learn.format(build().args); }
+    });
+    document.addEventListener('keydown', onKey, true);
+    $('#modal-root').appendChild(back);
+    render();
+    back.querySelector('#st-msg').focus();
+  });
+  if (!v) return;
+  // Si hay cambios preparados en archivos que NO se eligieron, git stash push -- <archivos> también se los llevaría.
+  // Se evita así: foto del índice → quitar todo de staging → stash solo de lo elegido → volver a preparar lo de los otros.
+  const otherStaged = stagedOnly || v.all ? [] : st.staged.filter((f) => !chosen.has(f.path)).flatMap((f) => f.orig ? [f.orig, f.path] : [f.path]);
+  const r = otherStaged.length ? await stashSubsetSafely(v.args, otherStaged) : await op('Guardando stash…', v.args, { quiet: true });
+  if (r.ok) {
+    S.wipSel.clear();
+    toast(stagedOnly ? 'Lo preparado quedó guardado en el stash.' : v.all ? 'Cambios guardados en stash.' : `${v.sel.length} archivo${v.sel.length === 1 ? '' : 's'} guardado${v.sel.length === 1 ? '' : 's'} en el stash; el resto sigue en tus cambios.`, 'ok');
+  } else toast(cleanErr(r.stderr || r.stdout), 'error');
+}
+
+async function stashSubsetSafely(stashArgs, otherStaged) {
+  setBusy('Guardando stash…');
+  const run = async (args) => { const r = await bridge.git(args); learnLog(args, r.ok); return r; };
+  let result;
+  try {
+    const tree = await run(['write-tree']);
+    if (!tree.ok) return tree;
+    const T = tree.stdout.trim();
+    await run(['reset', '-q']);
+    result = await run(stashArgs);
+    if (!result.ok) {
+      await run(['read-tree', T]); // dejar lo preparado como estaba
+      return result;
+    }
+    const back = await run(['restore', `--source=${T}`, '--staged', '--', ...otherStaged]);
+    if (!back.ok) {
+      toast(`El stash se creó, pero no pude volver a preparar: ${otherStaged.join(', ')}. Sus cambios siguen en tus archivos; prepáralos de nuevo.`, 'error', 12000);
+    }
+  } finally {
+    setBusy(null);
+    await loadAll();
+  }
+  return result;
+}
+
+// Trae un solo archivo de un stash a tus cambios, sin aplicar el resto
+async function restoreFromStash(fileEl) {
+  const v = S.view;
+  if (!fileEl || v.kind !== 'stash') return;
+  const path = fileEl.dataset.path;
+  const untracked = fileEl.parentElement.dataset.list === 'stash-untracked';
+  const source = untracked ? `${v.hash}^3` : v.hash;
+  const dirty = [...S.status.staged, ...S.status.unstaged].some((f) => f.path === path);
+  if (dirty && !await confirmBox('Restaurar archivo', `«${path}» tiene cambios ahora mismo. Si lo restauras desde ${v.ref}, esos cambios se reemplazan por la versión del stash.`, 'Reemplazar', true)) return;
+  const r = await op('Restaurando…', ['restore', `--source=${source}`, '--', path], { quiet: true });
+  if (r.ok) toast(`«${path}» restaurado desde ${v.ref}. El stash sigue guardado.`, 'ok');
+  else toast(cleanErr(r.stderr), 'error');
+}
+
 function stashPop() {
   if (!S.stashes.length) { toast('No hay stashes.'); return; }
   op('Aplicando stash…', ['stash', 'pop'], { ok: 'Stash aplicado' });

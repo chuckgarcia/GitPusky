@@ -1,5 +1,19 @@
 # Cambios
 
+## [1.4.0] - 2026-12-09
+
+### Añadido
+- **Stash de archivos específicos.**
+  - En el panel de cambios puedes seleccionar varios archivos con ⌘+clic (Ctrl+clic en Windows) o ⇧+clic, y con clic derecho elegir **"Guardar en stash solo estos archivos…"**.
+  - El botón **Stash** abre una ventana con casillas para elegir los archivos, botones **Todos** y **Ninguno**, la opción **Solo lo preparado (staged)** y un campo de descripción. La ventana indica cuántos archivos se guardarán y cuántos seguirán en tus cambios.
+  - Los archivos nuevos que marques se incluyen solos.
+- **Restaurar un solo archivo de un stash.** En el detalle de un stash, el botón ↩ de cada archivo lo trae a tus cambios sin aplicar el resto. El stash sigue guardado.
+- Menú contextual en los archivos del panel de cambios: stash, preparar, quitar de staging, descartar, mostrar en Finder y copiar ruta.
+
+### Detalles técnicos
+- `git stash push -- <archivos>` guarda también lo que esté preparado en otros archivos. Para evitarlo, GitPusky toma una "foto" de lo preparado, hace el stash solo con lo elegido y luego vuelve a preparar lo de los demás archivos. Si algo falla a medio camino, restaura la foto.
+- "Solo lo preparado" se desactiva cuando hay archivos con una parte preparada y otra sin preparar, porque ahí `git stash push --staged` falla y además deja el stash creado.
+
 ## [1.3.0] - 2026-12-07
 
 ### Añadido

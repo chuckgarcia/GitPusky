@@ -46,6 +46,7 @@ Para reinstalar en Mac:
 - `renderer/guardian.js`: Pusky guardián. Detecta secretos, archivos sensibles y archivos grandes antes del commit, y credenciales en las URLs de los remotos. Es un módulo puro, que se puede probar con `node`.
 - `renderer/learn.js`: modo aprendizaje. `format(args)` muestra un comando como en la terminal y `explain(args)` lo explica en español. Si agregas una acción nueva que ejecute git, ponle `cmd` en su opción de menú, pásala por `op()` (o llama a `learnLog`) y agrega su explicación en `explain` si el comando es nuevo.
 - `renderer/preview.js`: vista previa. `scenario()` arma el grafo "después" de un merge, fast-forward, rebase o reset a partir del grafo "antes". La recolección de datos (`gatherPreview`) y la ventana (`previewOperation`) están en `app.js`. Los conflictos se calculan con `git merge-tree --write-tree`.
+- **Stash parcial** (`stashSave` y `stashSubsetSafely` en `app.js`): si hay archivos preparados fuera de la selección, no uses `git stash push -- <archivos>` directo, porque también guarda lo preparado de otros archivos. Usa la secuencia `write-tree` → `reset` → `stash push -- …` → `restore --source=<tree> --staged`. `--staged` no sirve con archivos mixtos.
 - `scripts/captura.js`: herramienta de desarrollo para capturas sin pantalla. No se empaqueta.
 
 ## Pruebas

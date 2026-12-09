@@ -82,6 +82,11 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 - Los menús muestran el comando de Git de cada opción, y la caja de commit muestra el comando que se va a ejecutar.
 - El panel "Lo que hizo Git" registra cada comando que ejecuta la app, con una explicación en español.
 
+**Stash de archivos específicos**
+- Selecciona varios archivos en el panel de cambios con ⌘+clic o ⇧+clic. Con clic derecho → **Guardar en stash solo estos archivos…** separas un cambio de otro, por ejemplo para compilar sin él.
+- El botón **Stash** abre una ventana para elegir los archivos. También puedes guardar **solo lo preparado**.
+- En el detalle de un stash, el botón ↩ trae un solo archivo de vuelta sin aplicar el resto.
+
 **Pusky guardián**
 - Antes de cada commit, Pusky revisa lo que vas a subir y avisa si encuentra tokens, claves de API, contraseñas, llaves privadas, archivos `.env` o archivos muy grandes.
 - Puedes cancelar, quitar de staging los archivos marcados o hacer el commit de todos modos.

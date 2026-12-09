@@ -36,6 +36,7 @@
       case 'add':
         return has(rest, '-A') ? 'Prepara (stage) todos los cambios: archivos nuevos, modificados y borrados.' : 'Prepara (stage) el archivo para que entre en el siguiente commit.';
       case 'restore':
+        if (rest.some((x) => x.startsWith('--source='))) return 'Trae el archivo tal como está en esa versión (aquí, un stash) a tus archivos, sin aplicar nada más.';
         return has(rest, '--staged') ? 'Quita el archivo de staging. Tus cambios siguen en el archivo; solo dejan de estar preparados.'
           : 'Descarta los cambios del archivo y lo deja como estaba en el último commit. Esos cambios se pierden.';
       case 'rm':
@@ -80,7 +81,11 @@
         return has(rest, '-a') ? 'Crea un tag anotado (con mensaje, autor y fecha) que marca ese commit, normalmente una versión.'
           : 'Crea una etiqueta (tag) que marca ese commit, normalmente una versión.';
       case 'stash':
-        if (sub === 'push' || !sub) return 'Guarda tus cambios sin commit en un "cajón" aparte y deja tus archivos limpios.' + (has(rest, '-u') ? ' Con -u incluye los archivos nuevos.' : '');
+        if (sub === 'push' || !sub) {
+          if (has(rest, '--staged')) return 'Guarda en el stash solo los cambios preparados (staged). Lo que no está preparado se queda en tus archivos.';
+          if (has(rest, '--')) return 'Guarda en el stash solo los archivos indicados después de --; el resto de tus cambios se queda donde está.' + (has(rest, '-u') ? ' Con -u también incluye los archivos nuevos de esa lista.' : '');
+          return 'Guarda tus cambios sin commit en un "cajón" aparte y deja tus archivos limpios.' + (has(rest, '-u') ? ' Con -u incluye los archivos nuevos.' : '');
+        }
         if (sub === 'apply') return 'Aplica los cambios guardados en el stash y lo deja guardado.';
         if (sub === 'pop') return 'Aplica los cambios guardados en el stash y lo borra.';
         if (sub === 'drop') return 'Borra ese stash. Sus cambios se pierden.';
@@ -88,6 +93,10 @@
       case 'remote':
         if (sub === 'set-url') return 'Cambia la dirección del servidor remoto.';
         return 'Maneja los servidores remotos del repositorio.';
+      case 'write-tree':
+        return 'Guarda una "foto" de lo que tienes preparado (staging) para poder restaurarlo después. No cambia tus archivos.';
+      case 'read-tree':
+        return 'Restaura lo preparado (staging) a partir de una "foto" guardada antes.';
       case 'clone':
         return 'Descarga una copia completa de un repositorio, con todo su historial.';
       case 'init':
