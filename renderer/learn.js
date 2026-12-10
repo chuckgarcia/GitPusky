@@ -6,6 +6,7 @@
   function format(args) {
     if (args[0] === 'add-to-gitignore') return args.slice(1).map((r) => `echo "${r}" >> .gitignore`).join(' && ');
     if (args[0] === 'edit-gitignore') return '(editar .gitignore)';
+    if (args[0] === 'resolve-conflict') return `(guardar ${args[1]} resuelto)`;
     const q = (a) => {
       if (a.includes('\n')) a = a.split('\n')[0] + ' …';
       if (a.length > 60) a = a.slice(0, 57) + '…';
@@ -19,6 +20,7 @@
   function explain(args) {
     const [cmd, ...rest] = args;
     if (cmd === 'add-to-gitignore') return 'Agrega reglas al archivo .gitignore: Git deja de mostrar como "nuevos" los archivos que coinciden. No es un comando de Git; GitPusky edita el archivo.';
+    if (cmd === 'resolve-conflict') return 'GitPusky guarda el archivo con los bloques que elegiste, ya sin marcas de conflicto. Después, git add lo marca como resuelto.';
     if (cmd === 'edit-gitignore') return 'Guarda el .gitignore. Haz commit de él para que las reglas apliquen a todos los que usan el repositorio.';
     const sub = rest.find((a) => !a.startsWith('-'));
     switch (cmd) {

@@ -22,5 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   dashGit: (repo, args) => ipcRenderer.invoke('dash:git', repo, args),
   dashInfo: (repo, changed) => ipcRenderer.invoke('dash:info', repo, changed),
   dashSync: (repo, action) => ipcRenderer.invoke('dash:sync', repo, action),
+  conflictLoad: (rel) => ipcRenderer.invoke('conflict:load', rel),
+  conflictWrite: (rel, content) => ipcRenderer.invoke('conflict:write', rel, content),
   onMenu: (cb) => ipcRenderer.on('menu', (_e, cmd) => cb(cmd)),
 });

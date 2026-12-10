@@ -82,6 +82,11 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 - Desde ahí puedes abrir un repo, o hacer Push y Pull con un clic (siempre con confirmación).
 - "Fetch de todos" actualiza todos los repos a la vez, y Pusky te recuerda los cambios y stashes olvidados.
 
+**Resolver conflictos**
+- Si un merge, rebase o pull se detiene por conflictos, GitPusky abre un editor con las dos versiones de cada bloque, con los nombres de las ramas.
+- Un clic para elegir un lado, los dos o ninguno, o escribe el resultado a mano. Lo que Git pudo unir solo ya viene incluido.
+- **Guardar y marcar resuelto** guarda el archivo, lo prepara y pasa al siguiente.
+
 **Historial de un archivo**
 - Clic derecho sobre un archivo → **Ver historial**: todos los commits que lo cambiaron, en una línea de tiempo, aunque se haya renombrado.
 - Para cada versión puedes ver qué cambió, el archivo completo o **quién escribió cada línea**.

@@ -1,5 +1,24 @@
 # Cambios
 
+## [1.8.0] - 2026-12-09
+
+### Añadido
+- **Resolver conflictos dentro de la app.** Al hacer clic en un archivo con conflicto (marcado **U**), o con el botón **Resolver** de la barra amarilla, se abre un editor de tres paneles:
+  - Arriba, cada lado del bloque en conflicto con el **nombre real de su rama** y el commit y autor de donde viene: "Tu rama" y "Lo que llega" en un merge, "Rama destino" y "Tu commit" en un rebase. Sin "ours/theirs", que en un rebase se invierten.
+  - Botones por bloque: usar un lado, usar ambos en cualquier orden, o ninguno. Se puede ver cómo era el texto antes de los dos cambios.
+  - Abajo, el **resultado**: lo que Git pudo unir solo ya viene incluido, y cada bloque se puede escribir a mano. Si editaste un bloque, el botón pide confirmación antes de reemplazarlo.
+  - **Guardar y marcar resuelto** solo se activa con todos los bloques resueltos. Guarda el archivo, lo prepara (`git add`) y pasa al siguiente archivo con conflicto.
+  - **Usar todo el archivo** de un lado; archivos **binarios** (elegir una versión completa); archivos **borrados en un lado** (conservar o borrar).
+  - Si ya resolviste el archivo en otro editor, ofrece marcarlo como resuelto tal como está.
+- Después de un merge, pull, rebase, cherry-pick o revert con conflictos, el editor se abre solo en el primer archivo.
+
+### Cambiado
+- La barra amarilla dice qué archivos tienen conflicto y tiene el botón **Resolver**. Continuar queda desactivado mientras haya conflictos.
+- Textos corregidos: "1 conflicto" (antes "1 conflictos") y sin "archivo(s)".
+
+### Seguridad
+- Segundo permiso de escritura de la app: solo puede escribir un archivo si Git lo marca en conflicto en ese momento, y solo dentro del repositorio abierto.
+
 ## [1.7.0] - 2026-12-09
 
 ### Añadido

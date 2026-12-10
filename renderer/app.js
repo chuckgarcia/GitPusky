@@ -566,10 +566,10 @@ function renderBanner() {
   if (!st) { b.hidden = true; return; }
   const names = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-pick', revert: 'Revert' };
   const c = S.status.conflicts;
-  const hint = c ? `${c} archivo(s) con conflicto. Resuélvelos, prepáralos (stage) y ` : 'Sin conflictos pendientes: ';
-  const cont = st === 'merge' ? 'haz commit para terminar.' : 'pulsa Continuar.';
-  b.innerHTML = `<span>⚠️ <b>${names[st]} en progreso.</b> ${esc(hint + cont)}</span><span class="grow"></span>
-    ${st !== 'merge' ? '<button data-b="continue">Continuar</button>' : ''}<button data-b="abort">Abortar ${esc(names[st].toLowerCase())}</button>`;
+  const files = S.status.unstaged.filter((f) => f.conflict).map((f) => f.path);
+  const hint = c ? `${c} archivo${c === 1 ? '' : 's'} con conflicto: ${files.slice(0, 3).join(', ')}${files.length > 3 ? '…' : ''}.` : `Sin conflictos pendientes: ${st === 'merge' ? 'haz commit para terminar.' : 'pulsa Continuar.'}`;
+  b.innerHTML = `<span>⚠️ <b>${names[st]} en progreso.</b> ${esc(hint)}</span><span class="grow"></span>
+    ${c ? '<button data-b="resolve">Resolver</button>' : ''}${st !== 'merge' ? `<button data-b="continue" ${c ? 'disabled' : ''}>Continuar</button>` : ''}<button data-b="abort">Abortar ${esc(names[st].toLowerCase())}</button>`;
   b.hidden = false;
 }
 $('#banner').addEventListener('click', async (e) => {
@@ -577,7 +577,8 @@ $('#banner').addEventListener('click', async (e) => {
   if (!a) return;
   const st = S.repoState;
   if (a === 'abort' && await confirmBox(`Abortar ${st}`, 'Se descartará la operación en curso y volverás al estado anterior.', 'Abortar', true)) op('Abortando…', [st, '--abort']);
-  if (a === 'continue') op('Continuando…', [st, '--continue']);
+  if (a === 'continue') op('Continuando…', [st, '--continue']).then(() => { if (S.status.conflicts) openFirstConflict(); });
+  if (a === 'resolve') openFirstConflict();
 });
 
 // ============================================================ sidebar
@@ -758,7 +759,7 @@ function drawVisible() {
     let msg;
     if (c.wip) {
       const st = S.status;
-      msg = `<span class="subj">// WIP</span>${st.staged.length ? `<span class="wip-badge s">✓ ${st.staged.length} preparados</span>` : ''}${st.unstaged.length - st.conflicts ? `<span class="wip-badge u">✎ ${st.unstaged.length - st.conflicts} sin preparar</span>` : ''}${st.conflicts ? `<span class="wip-badge c">⚠ ${st.conflicts} conflictos</span>` : ''}`;
+      msg = `<span class="subj">// WIP</span>${st.staged.length ? `<span class="wip-badge s">✓ ${st.staged.length} preparados</span>` : ''}${st.unstaged.length - st.conflicts ? `<span class="wip-badge u">✎ ${st.unstaged.length - st.conflicts} sin preparar</span>` : ''}${st.conflicts ? `<span class="wip-badge c">⚠ ${st.conflicts} conflicto${st.conflicts === 1 ? '' : 's'}</span>` : ''}`;
     } else {
       msg = refPills(c.hash) + `<span class="subj">${esc(c.subject)}</span>`;
     }
@@ -1176,7 +1177,8 @@ $('#detail').addEventListener('click', async (e) => {
       $('#detail').querySelectorAll('.file[data-sel]').forEach((x) => x.removeAttribute('data-sel'));
       fileEl.setAttribute('data-sel', '1');
       const f = (area === 'staged' ? S.status.staged : S.status.unstaged).find((x) => x.path === path);
-      openDiff({ kind: area, file: f });
+      if (f && f.conflict) openConflict(path);
+      else openDiff({ kind: area, file: f });
     } else if (list === 'commit') openDiff({ kind: 'commit', hash: v.hash, parent: v.parent, file: { path, orig } });
     else if (list === 'stash-untracked') openDiff({ kind: 'stash-untracked', hash: v.hash, file: { path } });
     else if (list === 'compare') openDiff({ kind: 'compare', a: v.a, b: v.b, aLabel: v.aLabel, bLabel: v.bLabel, file: { path, orig } });
@@ -1574,6 +1576,235 @@ function renderDiff() {
   $('#dv-sub').textContent = $('#dv-sub').textContent.replace(/ · \+\d+ −\d+$/, '') + (d.hunks.length ? ` · +${d.adds} −${d.dels}` : '');
 }
 
+// ============================================================ conflictos
+function conflictFiles() { return S.status.unstaged.filter((f) => f.conflict).map((f) => f.path); }
+function conflictToast(what) {
+  const n = S.status.conflicts;
+  toast(`${what} se detuvo: hay conflictos en ${n} archivo${n === 1 ? '' : 's'}. Resuélvelos aquí, bloque por bloque, o aborta la operación.`, 'error', 8000);
+}
+function openFirstConflict() {
+  select('WIP');
+  const files = conflictFiles();
+  if (files.length) openConflict(files[0]);
+}
+
+// Nombres reales de cada lado, en lugar de "ours/theirs" (que en un rebase se invierten)
+async function conflictLabels() {
+  const g = async (args) => { const r = await bridge.git(args); return r.ok ? r.stdout.trim() : ''; };
+  const info = async (ref) => { const t = await g(['log', '-1', '--format=%s%x1f%an', ref]); const [subject, author] = t.split('\x1f'); return t ? `${subject} · ${author}` : ''; };
+  const clean = (n) => n.replace(/^remotes\//, '').replace(/[~^].*$/, '');
+  const st = S.repoState;
+  const head = S.headBranch || 'HEAD';
+  if (st === 'merge') {
+    const name = clean(await g(['name-rev', '--name-only', '--exclude=refs/tags/*', 'MERGE_HEAD'])) || 'lo que llega';
+    return { op: `merge de «${name}» en «${head}»`, ours: { short: head, role: 'Tu rama', desc: await info('HEAD') }, theirs: { short: name, role: 'Lo que llega', desc: await info('MERGE_HEAD') } };
+  }
+  if (st === 'rebase') {
+    const onto = clean(await g(['name-rev', '--name-only', '--refs=refs/heads/*', '--refs=refs/remotes/*', 'HEAD'])) || 'destino';
+    return { op: `rebase sobre «${onto}»`, ours: { short: onto, role: 'Rama destino', desc: await info('HEAD') }, theirs: { short: 'tu commit', role: 'Tu commit (se está aplicando)', desc: await info('REBASE_HEAD') } };
+  }
+  if (st === 'cherry-pick') return { op: `cherry-pick en «${head}»`, ours: { short: head, role: 'Tu rama', desc: await info('HEAD') }, theirs: { short: 'el cherry-pick', role: 'El commit que copias', desc: await info('CHERRY_PICK_HEAD') } };
+  if (st === 'revert') return { op: `revert en «${head}»`, ours: { short: head, role: 'Tu rama', desc: await info('HEAD') }, theirs: { short: 'el revert', role: 'Lo que deshace el revert', desc: await info('REVERT_HEAD') } };
+  return { op: 'cambios aplicados (por ejemplo, un stash)', ours: { short: head, role: 'Tu versión', desc: await info('HEAD') }, theirs: { short: 'lo que llega', role: 'Lo que llega', desc: '' } };
+}
+
+async function openConflict(path) {
+  const spec = { kind: 'conflict', path, cur: 0, res: [] };
+  S.diff = spec;
+  $('#dv-path').textContent = path;
+  $('#dv-sub').textContent = 'Cargando…';
+  $('#dv-actions').innerHTML = '';
+  $('#dv-mode').style.display = 'none';
+  $('#dv-body').innerHTML = '<div class="dv-msg">Cargando las versiones…</div>';
+  $('#diff-view').hidden = false;
+  const [data, labels] = await Promise.all([bridge.conflictLoad(path), conflictLabels()]);
+  if (S.diff !== spec) return;
+  if (!data.ok) { $('#dv-body').innerHTML = `<div class="dv-msg">${esc(data.error)}</div>`; return; }
+  spec.data = data;
+  spec.labels = labels;
+  if (!data.binary && !data.tooBig && data.has.ours && data.has.theirs) {
+    spec.parsed = Conflict.parse(data.merged);
+    spec.res = new Array(spec.parsed.count).fill(null);
+  }
+  renderConflict();
+}
+
+function conflictHeader() {
+  const h = S.diff;
+  const files = conflictFiles();
+  const n = h.parsed ? h.parsed.count : 0;
+  const done = h.res.filter(Boolean).length;
+  $('#dv-path').textContent = h.path;
+  $('#dv-sub').textContent = `${h.labels.op}${n ? ` · ${done} de ${n} bloque${n === 1 ? '' : 's'} resuelto${n === 1 ? '' : 's'}` : ''}`;
+  $('#dv-actions').innerHTML = files.length > 1
+    ? `<span class="mute" style="font-size:11px">Archivos:</span>${files.map((f) => `<button class="mini-btn ${f === h.path ? 'on' : ''}" data-cfile="${esc(f)}">${esc(f.split('/').pop())}</button>`).join('')}` : '';
+}
+
+function renderConflict() {
+  const h = S.diff;
+  const d = h.data, L = h.labels;
+  conflictHeader();
+  // Casos sin bloques: binario, muy grande o borrado en un lado
+  if (!h.parsed) {
+    let why, btns;
+    if (!d.has.ours || !d.has.theirs) {
+      const deleter = !d.has.ours ? L.ours : L.theirs, keeper = !d.has.ours ? L.theirs : L.ours;
+      why = `«${deleter.short}» borró este archivo y «${keeper.short}» lo modificó. Decide si se queda o se va.`;
+      btns = `<button class="btn" data-cfw="${!d.has.ours ? 'theirs' : 'ours'}">Conservarlo (versión de ${esc(keeper.short)})</button><button class="btn danger" data-cfw="delete">Borrarlo</button>`;
+    } else {
+      why = d.binary ? 'Es un archivo binario (por ejemplo, una imagen): no se puede combinar por partes. Elige una de las dos versiones completas.'
+        : 'El archivo es demasiado grande para el editor. Elige una de las dos versiones completas, o resuélvelo en tu editor y márcalo como resuelto.';
+      btns = `<button class="btn" data-cfw="ours">Usar el de ${esc(L.ours.short)}</button><button class="btn" data-cfw="theirs">Usar el de ${esc(L.theirs.short)}</button>`;
+    }
+    $('#dv-body').innerHTML = `<div class="cf-simple"><img src="icon.png" alt=""><p>${esc(why)}</p><div class="cf-simple-btns">${btns}</div></div>`;
+    return;
+  }
+  const n = h.parsed.count;
+  const outside = d.working !== null && !Conflict.hasMarkers(d.working) && n > 0;
+  $('#dv-body').innerHTML = `<div class="cf">
+    ${outside ? `<div class="cf-note">El archivo ya no tiene marcas de conflicto: parece que lo resolviste en otro editor. <button class="mini-btn" data-cfw="asis">Marcar resuelto tal como está</button></div>` : ''}
+    <div class="cf-top" id="cf-top"></div>
+    <div class="cf-res"><div class="cf-ph"><b>Resultado</b><span class="mute">lo que Git unió solo ya está incluido; en los bloques puedes elegir o escribir</span><span class="grow"></span><span id="cf-chips"></span></div>
+      <div class="cf-res-body" id="cf-res"></div></div>
+    <div class="cf-foot">
+      <button class="btn" data-cfn="-1">◀ Bloque anterior</button><button class="btn" data-cfn="1">Bloque siguiente ▶</button><span class="grow"></span>
+      <button class="btn" data-cfw="ours">Usar todo el archivo de ${esc(L.ours.short)}</button><button class="btn" data-cfw="theirs">Usar todo el de ${esc(L.theirs.short)}</button>
+      <button class="primary" id="cf-save" data-cfw="save">Guardar y marcar resuelto</button>
+    </div></div>`;
+  renderConflictResult();
+  renderConflictTop();
+}
+
+const lineHTML = (lines, cls = '') => lines.map((l) => `<div class="${cls}">${esc(l) || ' '}</div>`).join('');
+
+function renderConflictTop() {
+  const h = S.diff, L = h.labels;
+  const regs = h.parsed.regions;
+  const blocks = regs.map((r, i) => [r, i]).filter(([r]) => r.type === 'conflict');
+  if (!blocks.length) { $('#cf-top').innerHTML = '<div class="cf-note ok">Git pudo unir todo este archivo: revisa el resultado y guárdalo.</div>'; return; }
+  const [r, idx] = blocks[h.cur];
+  const before = regs[idx - 1] && regs[idx - 1].type === 'common' ? regs[idx - 1].lines.slice(-3) : [];
+  const after = regs[idx + 1] && regs[idx + 1].type === 'common' ? regs[idx + 1].lines.slice(0, 3) : [];
+  const pane = (side, cls, extra) => {
+    const lab = h.labels[side];
+    return `<div class="cf-pane"><div class="cf-ph"><span class="pill" style="background:${side === 'ours' ? '#3fb6f2' : '#f2a33f'}">${esc(lab.short)}</span><b>${esc(lab.role)}</b><span class="grow"></span><span class="mute cf-desc">${esc(lab.desc)}</span></div>
+      <div class="cf-code">${lineHTML(before, 'ctx')}${r[side].length ? lineHTML(r[side], cls) : `<div class="${cls} empty">(nada: este lado quitó estas líneas)</div>`}${lineHTML(after, 'ctx')}</div>
+      <div class="cf-acts"><button class="btn" data-cf="${side}">Usar el de ${esc(lab.short)}</button>${extra}</div></div>`;
+  };
+  $('#cf-top').innerHTML = `<div class="cf-blockcap">Bloque ${h.cur + 1} de ${blocks.length}</div><div class="cf-two">
+    ${pane('ours', 'mine', '')}
+    ${pane('theirs', 'theirs', `<button class="btn" data-cf="ours-theirs">Ambos (${esc(L.ours.short)} primero)</button><button class="btn" data-cf="theirs-ours">Ambos (${esc(L.theirs.short)} primero)</button><button class="btn" data-cf="none">Ninguno</button>`)}
+  </div>${r.base.length ? `<details class="cf-base"><summary>Cómo era antes de los dos cambios</summary><div class="cf-code">${lineHTML(r.base, 'base')}</div></details>` : ''}`;
+  $('#cf-res').querySelectorAll('.cf-block').forEach((el) => el.classList.toggle('cur', +el.dataset.k === h.cur));
+}
+
+function renderConflictResult() {
+  const h = S.diff;
+  let k = 0;
+  $('#cf-res').innerHTML = h.parsed.regions.map((r) => {
+    if (r.type === 'common') {
+      const ls = r.lines;
+      if (ls.length > 10) return `<div class="cf-common">${lineHTML(ls.slice(0, 3))}<div class="cf-fold">… ${ls.length - 6} líneas iguales …</div>${lineHTML(ls.slice(-3))}</div>`;
+      return `<div class="cf-common">${lineHTML(ls)}</div>`;
+    }
+    const i = k++;
+    const res = h.res[i];
+    return `<div class="cf-block ${res ? 'done' : 'pending'} ${i === h.cur ? 'cur' : ''}" data-k="${i}"><div class="cf-block-tag">${res ? (res.edited ? 'editado a mano' : '✓ resuelto') : 'pendiente: elige una opción arriba o escribe aquí'}</div>
+      <textarea class="cf-ta" data-k="${i}" spellcheck="false" rows="${Math.max(1, res ? res.lines.length : 1)}" placeholder="‹ bloque ${i + 1} sin resolver ›">${res ? esc(res.lines.join('\n')) : ''}</textarea></div>`;
+  }).join('');
+  updateConflictStatus();
+}
+
+function updateConflictStatus() {
+  const h = S.diff;
+  const n = h.parsed.count, done = h.res.filter(Boolean).length;
+  $('#cf-chips').innerHTML = `<span class="db-chip ${done === n ? 'g' : 'y'}">${done} de ${n} resuelto${n === 1 ? '' : 's'}</span>`;
+  const save = $('#cf-save');
+  if (save) { save.disabled = done < n; save.title = done < n ? 'Resuelve todos los bloques primero' : ''; }
+  conflictHeader();
+}
+
+async function resolveBlock(how) {
+  const h = S.diff;
+  const blocks = h.parsed.regions.filter((r) => r.type === 'conflict');
+  const prev = h.res[h.cur];
+  if (prev && prev.edited && !await confirmBox('Reemplazar el bloque', 'Editaste este bloque a mano. ¿Reemplazar tu texto por la opción elegida?', 'Reemplazar')) return;
+  h.res[h.cur] = { lines: Conflict.choose(how, blocks[h.cur]), how, edited: false };
+  const next = h.res.findIndex((x, i) => !x && i > h.cur);
+  const anyPending = h.res.findIndex((x) => !x);
+  if (next !== -1) h.cur = next; else if (anyPending !== -1) h.cur = anyPending;
+  renderConflictResult();
+  renderConflictTop();
+}
+
+async function finishConflictFile(how) {
+  const h = S.diff, L = h.labels, path = h.path;
+  let ok = true;
+  if (how === 'save' || how === 'asis') {
+    const content = how === 'asis' ? h.data.working : Conflict.build(h.parsed, h.res);
+    if (content === null) { toast('Faltan bloques por resolver.', 'error'); return; }
+    if (Conflict.hasMarkers(content) && !await confirmBox('Quedan marcas de conflicto', 'El resultado todavía tiene líneas <<<<<<< o >>>>>>>. ¿Guardarlo así de todos modos?', 'Guardar así')) return;
+    const w = await bridge.conflictWrite(path, content);
+    learnLog(['resolve-conflict', path], w.ok);
+    if (!w.ok) { toast(w.error || 'No pude guardar el archivo.', 'error'); return; }
+    ok = (await op('Marcando resuelto…', ['add', '--', path], { refresh: false })).ok;
+  } else if (how === 'ours' || how === 'theirs') {
+    const side = L[how];
+    if (h.parsed && !await confirmBox('Usar el archivo completo', `Todo «${path}» quedará como en «${side.short}», y se descartan los cambios del otro lado en este archivo.`, 'Usar este')) return;
+    ok = (await op('Resolviendo…', ['checkout', `--${how}`, '--', path], { refresh: false })).ok && (await op('Marcando resuelto…', ['add', '--', path], { refresh: false })).ok;
+  } else if (how === 'delete') {
+    if (!await confirmBox('Borrar el archivo', `«${path}» se borrará como parte de esta operación.`, 'Borrar', true)) return;
+    ok = (await op('Resolviendo…', ['rm', '-q', '--', path], { refresh: false })).ok;
+  }
+  await loadAll();
+  if (!ok) return;
+  const left = conflictFiles();
+  if (left.length) { toast(`«${path}» resuelto. Quedan ${left.length} archivo${left.length === 1 ? '' : 's'} con conflicto.`, 'ok'); openConflict(left[0]); return; }
+  closeDiff();
+  select('WIP');
+  const st = S.repoState;
+  toast(st === 'merge' ? 'No quedan conflictos. Haz commit para terminar el merge (puedes dejar el mensaje vacío para usar el de Git).'
+    : st ? 'No quedan conflictos. Pulsa Continuar en la barra amarilla para seguir.' : 'No quedan conflictos. Los archivos quedaron preparados.', 'ok', 8000);
+}
+
+$('#dv-body').addEventListener('click', (e) => {
+  const h = S.diff;
+  if (!h || h.kind !== 'conflict') return;
+  const t = e.target.dataset || {};
+  if (t.cf) { resolveBlock(t.cf); return; }
+  if (t.cfn) {
+    const n = h.parsed.count;
+    h.cur = (h.cur + +t.cfn + n) % n;
+    renderConflictTop();
+    const el = $('#cf-res').querySelector(`.cf-block[data-k="${h.cur}"]`);
+    if (el) el.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (t.cfw && !e.target.disabled) finishConflictFile(t.cfw);
+});
+$('#dv-body').addEventListener('focusin', (e) => {
+  const h = S.diff;
+  if (!h || h.kind !== 'conflict' || !e.target.classList.contains('cf-ta')) return;
+  const k = +e.target.dataset.k;
+  if (k !== h.cur) { h.cur = k; renderConflictTop(); }
+});
+$('#dv-body').addEventListener('input', (e) => {
+  const h = S.diff;
+  if (!h || h.kind !== 'conflict' || !e.target.classList.contains('cf-ta')) return;
+  const k = +e.target.dataset.k;
+  const v = e.target.value;
+  h.res[k] = { lines: v === '' ? [] : v.split('\n'), how: 'manual', edited: true };
+  e.target.rows = Math.max(1, v.split('\n').length);
+  const blk = e.target.closest('.cf-block');
+  blk.classList.remove('pending'); blk.classList.add('done');
+  blk.querySelector('.cf-block-tag').textContent = 'editado a mano';
+  updateConflictStatus();
+});
+$('#dv-actions').addEventListener('click', (e) => {
+  const f = e.target.dataset && e.target.dataset.cfile;
+  if (f && S.diff && S.diff.kind === 'conflict' && f !== S.diff.path) openConflict(f);
+});
+
 // ============================================================ historial de un archivo
 const HIST_VIEWS = { changes: 'Cambios', file: 'Archivo completo', blame: 'Quién cambió cada línea' };
 const HIST_MAX_LINES = 6000;
@@ -1828,28 +2059,28 @@ async function mergeRef(ref) {
   args.push(ref);
   const r = await op('Merge…', args, { quiet: true });
   if (r.ok) toast(v.squash ? 'Cambios aplastados y preparados: escribe el mensaje y haz commit.' : `«${ref}» fusionada en «${S.headBranch}»`, 'ok');
-  else if (/CONFLICT|conflict/.test(r.stdout + r.stderr)) { toast('Hay conflictos. Resuélvelos en tu editor, prepáralos y haz commit (o aborta el merge).', 'error'); select('WIP'); }
+  else if (/CONFLICT|conflict/.test(r.stdout + r.stderr)) { conflictToast('El merge'); openFirstConflict(); }
   else toast(cleanErr(r.stderr || r.stdout), 'error');
 }
 async function rebaseOnto(ref) {
   if (!await previewOperation({ kind: 'rebase', ref })) return;
   const r = await op('Rebase…', ['rebase', ref], { quiet: true });
   if (r.ok) toast('Rebase completado', 'ok');
-  else if (S.repoState === 'rebase') { toast('El rebase se detuvo por conflictos. Resuélvelos, prepáralos y pulsa Continuar.', 'error'); select('WIP'); }
+  else if (S.repoState === 'rebase') { conflictToast('El rebase'); openFirstConflict(); }
   else toast(cleanErr(r.stderr || r.stdout), 'error');
 }
 async function cherryPick(c) {
   const args = ['cherry-pick', ...(c.parents.length > 1 ? ['-m', '1'] : []), c.hash];
   const r = await op('Cherry-pick…', args, { quiet: true });
   if (r.ok) toast('Cherry-pick aplicado', 'ok');
-  else if (S.repoState) { toast('Conflictos durante el cherry-pick.', 'error'); select('WIP'); }
+  else if (S.repoState) { conflictToast('El cherry-pick'); openFirstConflict(); }
   else toast(cleanErr(r.stderr || r.stdout), 'error');
 }
 async function revertCommit(c) {
   if (!await confirmBox('Revertir commit', `Se creará un commit nuevo que deshace «${c.subject}».`, 'Revertir')) return;
   const r = await op('Revert…', ['revert', '--no-edit', ...(c.parents.length > 1 ? ['-m', '1'] : []), c.hash], { quiet: true });
   if (r.ok) toast('Commit revertido', 'ok');
-  else if (S.repoState) { toast('Conflictos durante el revert.', 'error'); select('WIP'); }
+  else if (S.repoState) { conflictToast('El revert'); openFirstConflict(); }
   else toast(cleanErr(r.stderr || r.stdout), 'error');
 }
 async function resetTo(hash, mode) {
@@ -2106,7 +2337,7 @@ async function pull() {
   if (!b || !b.upstream) { toast(`«${S.headBranch}» no sigue a ninguna rama remota. Haz push primero para configurarla.`, 'error'); return; }
   const r = await op('Pull…', ['pull', '--no-rebase', '--no-edit'], { quiet: true });
   if (r.ok) toast(/Already up to date|Ya está actualizado/.test(r.stdout) ? 'Ya estás al día' : 'Pull completado', 'ok');
-  else if (S.repoState === 'merge') { toast('El pull generó conflictos. Resuélvelos y haz commit.', 'error'); select('WIP'); }
+  else if (S.repoState === 'merge') { conflictToast('El pull'); openFirstConflict(); }
   else toast(cleanErr(r.stderr || r.stdout), 'error');
 }
 async function pushBranch(name) {

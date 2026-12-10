@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Menu } = require(
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
+const os = require('os');
 
 // Las apps lanzadas desde Finder/Explorador pueden recibir un PATH mínimo: añadimos rutas típicas de git.
 const IS_WIN = process.platform === 'win32';
@@ -83,6 +84,59 @@ ipcMain.handle('repo:open-dialog', async () => {
 
 ipcMain.handle('repo:open', (_e, dir) => openRepo(dir));
 ipcMain.handle('repo:recent', () => readRecent());
+
+// ---------- Conflictos ----------
+// Segundo (y último) permiso de escritura de la app: solo archivos que Git marca en conflicto en ese momento.
+const CONFLICT_MAX = 2 * 1024 * 1024;
+function insideRepo(rel) {
+  if (!currentRepo || typeof rel !== 'string' || !rel || path.isAbsolute(rel)) return null;
+  const abs = path.resolve(currentRepo, rel);
+  return abs.startsWith(currentRepo + path.sep) ? abs : null;
+}
+async function conflictStages(rel) {
+  const r = await runGit(currentRepo, ['ls-files', '-u', '-z', '--', rel]);
+  const stages = {};
+  for (const e of r.stdout.split('\0').filter(Boolean)) {
+    const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/.exec(e);
+    if (m && m[4] === rel) stages[m[3]] = { mode: m[1], sha: m[2] };
+  }
+  return stages;
+}
+ipcMain.handle('conflict:load', async (_e, rel) => {
+  const abs = insideRepo(rel);
+  if (!abs) return { ok: false, error: 'Ruta inválida.' };
+  const stages = await conflictStages(rel);
+  if (!Object.keys(stages).length) return { ok: false, error: 'Este archivo ya no está en conflicto.' };
+  const blob = async (n) => (stages[n] ? (await runGit(currentRepo, ['cat-file', 'blob', stages[n].sha])).stdout : null);
+  const [base, ours, theirs] = await Promise.all([blob('1'), blob('2'), blob('3')]);
+  const texts = [base, ours, theirs].filter((t) => t !== null);
+  const binary = texts.some((t) => t.includes('\0'));
+  const tooBig = texts.some((t) => t.length > CONFLICT_MAX);
+  let merged = null;
+  if (!binary && !tooBig && ours !== null && theirs !== null) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gitpusky-'));
+    try {
+      const f = (n, t) => { const p = path.join(dir, n); fs.writeFileSync(p, t || ''); return p; };
+      const r = await runGit(dir, ['merge-file', '-p', '--diff3', '-L', 'OURS', '-L', 'BASE', '-L', 'THEIRS', f('o', ours), f('b', base), f('t', theirs)]);
+      merged = r.stdout; // el código de salida es el número de conflictos: no es un error
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  let working = null;
+  try { const st = fs.statSync(abs); if (st.isFile() && st.size <= CONFLICT_MAX) working = fs.readFileSync(abs, 'utf8'); } catch {}
+  return { ok: true, has: { base: base !== null, ours: ours !== null, theirs: theirs !== null }, base, ours, theirs, merged, working, binary, tooBig };
+});
+ipcMain.handle('conflict:write', async (_e, rel, content) => {
+  const abs = insideRepo(rel);
+  if (!abs) return { ok: false, error: 'Ruta inválida.' };
+  if (typeof content !== 'string' || content.length > CONFLICT_MAX) return { ok: false, error: 'Contenido inválido.' };
+  const stages = await conflictStages(rel);
+  if (!Object.keys(stages).length) return { ok: false, error: 'Este archivo ya no está en conflicto; no lo modifiqué.' };
+  try {
+    if (fs.existsSync(abs) && !fs.lstatSync(abs).isFile()) return { ok: false, error: 'No es un archivo normal.' };
+    fs.writeFileSync(abs, content, 'utf8');
+    return { ok: true };
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
+});
 
 // ---------- Tablero de repos ----------
 // Carpetas elegidas por el usuario y repos encontrados en ellas. Los comandos del tablero
