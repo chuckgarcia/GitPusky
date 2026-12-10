@@ -82,6 +82,11 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 - Desde ahí puedes abrir un repo, o hacer Push y Pull con un clic (siempre con confirmación).
 - "Fetch de todos" actualiza todos los repos a la vez, y Pusky te recuerda los cambios y stashes olvidados.
 
+**Historial de un archivo**
+- Clic derecho sobre un archivo → **Ver historial**: todos los commits que lo cambiaron, en una línea de tiempo, aunque se haya renombrado.
+- Para cada versión puedes ver qué cambió, el archivo completo o **quién escribió cada línea**.
+- Puedes compararla con tu archivo actual o restaurarla.
+
 **Modo aprendizaje**
 - Actívalo con el botón 🎓 **Aprender** (⇧⌘A en Mac, Ctrl+Shift+A en Windows).
 - Los menús muestran el comando de Git de cada opción, y la caja de commit muestra el comando que se va a ejecutar.

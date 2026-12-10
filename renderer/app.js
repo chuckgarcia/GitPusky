@@ -874,6 +874,12 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && S.diff && S.diff.kind === 'history' && !$('#diff-view').hidden) {
+    e.preventDefault();
+    const n = S.diff.list.length;
+    historySelect(Math.max(0, Math.min(n - 1, S.diff.sel + (e.key === 'ArrowDown' ? 1 : -1))));
+    return;
+  }
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && $('#diff-view').hidden && S.commits.length) {
     e.preventDefault();
     const i = S.indexByHash.get(S.selected) ?? -1;
@@ -1044,7 +1050,17 @@ $('#detail').addEventListener('input', (e) => {
 });
 $('#detail').addEventListener('contextmenu', (e) => {
   const fileEl = e.target.closest('.file');
-  if (!fileEl || fileEl.parentElement.dataset.list !== 'wip') return;
+  if (!fileEl) return;
+  if (fileEl.parentElement.dataset.list !== 'wip') {
+    const p = fileEl.dataset.path;
+    const v = S.view;
+    showMenu(e, [
+      { header: p },
+      { label: 'Ver historial', cmd: `git log --follow -- ${p}`, action: () => openHistory(p, v.kind === 'commit' ? v.hash : null) },
+      { label: 'Copiar ruta', action: () => bridge.copy(p) },
+    ]);
+    return;
+  }
   const area = fileEl.dataset.area, path = fileEl.dataset.path;
   const key = area + '|' + path;
   if (!S.wipSel.has(key)) { S.wipSel = new Set([key]); S.wipAnchor = key; showWip(); }
@@ -1053,6 +1069,7 @@ $('#detail').addEventListener('contextmenu', (e) => {
   const f = (area === 'staged' ? S.status.staged : S.status.unstaged).find((x) => x.path === path);
   showMenu(e, [
     { header: many ? `${paths.length} archivos seleccionados` : path },
+    !many && f && !f.untracked && { label: 'Ver historial', cmd: `git log --follow -- ${path}`, action: () => openHistory(path) },
     { label: many ? 'Guardar en stash solo estos archivos…' : 'Guardar en stash solo este archivo…', cmd: `git stash push -- ${many ? '<archivos>' : path}`, action: () => stashSave({ paths }) },
     '-',
     area === 'unstaged' && { label: many ? 'Preparar estos archivos' : 'Preparar', cmd: 'git add -- <archivos>', action: () => op('Preparando…', ['add', '--', ...paths]) },
@@ -1503,6 +1520,7 @@ async function startCompare(a, b, aLabel, bLabel) {
 // ============================================================ visor de diff
 async function openDiff(spec) {
   S.diff = spec;
+  $('#dv-mode').style.display = '';
   const f = spec.file;
   const paths = f.orig ? [f.orig, f.path] : [f.path];
   let args, sub;
@@ -1532,6 +1550,7 @@ async function openDiff(spec) {
   if (spec.kind === 'unstaged') acts.push(`<button class="mini-btn" data-dv="stage">${f.conflict ? 'Marcar resuelto' : 'Preparar archivo'}</button>`, '<button class="mini-btn" data-dv="discard">Descartar</button>');
   if (spec.kind === 'staged') acts.push('<button class="mini-btn" data-dv="unstage">Quitar de staging</button>');
   if (spec.kind === 'unstaged' || spec.kind === 'staged') acts.push('<button class="mini-btn" data-dv="reveal">Mostrar en Finder</button>');
+  if (!f.untracked && spec.kind !== 'stash-untracked') acts.push('<button class="mini-btn" data-dv="history" title="Ver el historial de este archivo">🕘 Historial</button>');
   $('#dv-actions').innerHTML = acts.join('');
   $('#dv-body').innerHTML = '<div class="dv-msg">Cargando…</div>';
   $('#diff-view').hidden = false;
@@ -1555,7 +1574,160 @@ function renderDiff() {
   $('#dv-sub').textContent = $('#dv-sub').textContent.replace(/ · \+\d+ −\d+$/, '') + (d.hunks.length ? ` · +${d.adds} −${d.dels}` : '');
 }
 
+// ============================================================ historial de un archivo
+const HIST_VIEWS = { changes: 'Cambios', file: 'Archivo completo', blame: 'Quién cambió cada línea' };
+const HIST_MAX_LINES = 6000;
+
+async function openHistory(path, atHash = null) {
+  const spec = { kind: 'history', path, list: [], sel: 0, view: localStorage.getItem('histView') || 'changes', vsCurrent: false };
+  S.diff = spec;
+  $('#dv-path').textContent = path;
+  $('#dv-sub').textContent = 'Cargando historial…';
+  $('#dv-actions').innerHTML = '';
+  $('#dv-body').innerHTML = '<div class="dv-msg">Cargando…</div>';
+  $('#diff-view').hidden = false;
+  const args = ['log', '--follow', '-M', `--format=${History.LOG_FORMAT}`, '--numstat', '-z', '--', path];
+  const r = await bridge.git(args);
+  learnLog(['log', '--follow', '--', path], r.ok);
+  if (S.diff !== spec) return;
+  spec.list = History.parseLog(r.stdout);
+  if (!spec.list.length) { $('#dv-sub').textContent = ''; $('#dv-body').innerHTML = '<div class="dv-msg">Este archivo todavía no tiene commits.</div>'; return; }
+  const i = atHash ? spec.list.findIndex((c) => c.hash === atHash) : -1;
+  spec.sel = i === -1 ? 0 : i;
+  renderHistory();
+}
+
+function renderHistory() {
+  const h = S.diff;
+  const list = h.list, n = list.length, c = list[h.sel];
+  const people = new Set(list.map((x) => x.email || x.author)).size;
+  $('#dv-path').textContent = h.path;
+  $('#dv-sub').textContent = `${n} versi${n === 1 ? 'ón' : 'ones'} · ${people} persona${people === 1 ? '' : 's'}${list.some((x) => x.renamed) ? ' · sigue renombres' : ''}`;
+  const canRestore = c.path === h.path && h.sel > 0;
+  $('#dv-actions').innerHTML =
+    `<div class="seg hv-seg">${Object.entries(HIST_VIEWS).map(([k, l]) => `<button data-hv="${k}" class="${!h.vsCurrent && h.view === k ? 'on' : ''}">${l}</button>`).join('')}</div>` +
+    `<button class="mini-btn ${h.vsCurrent ? 'on' : ''}" data-hact="vs" title="Diferencias entre esta versión y tu archivo actual">Comparar con la actual</button>` +
+    `<button class="mini-btn" data-hact="restore" ${canRestore ? '' : 'disabled'} title="${canRestore ? 'Traer esta versión a tu archivo como un cambio sin commit' : h.sel === 0 ? 'Es la versión más reciente' : 'El archivo tenía otro nombre en esta versión'}">Restaurar esta versión…</button>` +
+    `<button class="mini-btn" data-hact="goto" title="Seleccionar este commit en el grafo">Ir al commit</button>`;
+  $('#dv-mode').style.display = h.vsCurrent || h.view === 'changes' ? '' : 'none';
+  $('#dv-mode').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === S.diffMode));
+  const events = list.map((x, i) => {
+    const tag = x.created ? ' · <span class="hv-tag cr">creado</span>' : x.renamed ? ` · <span class="hv-tag rn" title="Antes: ${esc(x.oldPath)}">renombrado</span>` : '';
+    const stat = x.binary ? '<span class="mute">bin</span>' : `${x.adds ? `<span class="add-c">+${x.adds}</span>` : ''} ${x.dels ? `<span class="del-c">−${x.dels}</span>` : ''}`;
+    return `<div class="hv-ev ${i === h.sel ? 'sel' : ''}" data-hi="${i}">${avatar(x.author, x.email)}<div class="hv-txt"><div class="hv-subj">${esc(x.subject)}</div><div class="hv-meta">${esc(x.author)} · ${esc(Dashboard.ago(x.time))}${tag}</div></div><span class="hv-stat">${stat}</span></div>`;
+  }).join('');
+  $('#dv-body').innerHTML = `<div class="hv">
+    <div class="hv-tl">
+      <div class="hv-slider"><span class="mute">antes</span><input type="range" id="hv-range" min="0" max="${n - 1}" step="1" value="${n - 1 - h.sel}" ${n < 2 ? 'disabled' : ''}><span class="mute">ahora</span></div>
+      <div class="hv-list">${events}</div>
+    </div>
+    <div class="hv-main"><div class="hv-cap" id="hv-cap"></div><div id="hv-content"><div class="dv-msg">Cargando…</div></div></div>
+  </div>`;
+  const selEl = $('#dv-body').querySelector('.hv-ev.sel');
+  if (selEl) selEl.scrollIntoView({ block: 'nearest' });
+  loadHistoryContent();
+}
+
+function historySelect(i) {
+  if (!S.diff || S.diff.kind !== 'history' || i === S.diff.sel) return;
+  S.diff.sel = i;
+  renderHistory();
+}
+
+async function loadHistoryContent() {
+  const h = S.diff;
+  if (!h || h.kind !== 'history') return;
+  const c = h.list[h.sel];
+  const token = (h.token = (h.token || 0) + 1);
+  const cap = $('#hv-cap'), box = $('#hv-content');
+  const label = h.vsCurrent ? `Diferencias entre <b>${esc(c.subject)}</b> (${shortSha(c.hash)}) y tu archivo actual`
+    : h.view === 'changes' ? `Qué cambió en <b>${esc(c.subject)}</b> (${shortSha(c.hash)})${c.renamed ? ` · renombrado desde <code>${esc(c.oldPath)}</code>` : ''}`
+    : h.view === 'file' ? `El archivo como estaba en <b>${esc(c.subject)}</b> (${shortSha(c.hash)})`
+    : `Quién escribió cada línea, en la versión de <b>${esc(c.subject)}</b> (${shortSha(c.hash)})`;
+  cap.innerHTML = label;
+  let html = '';
+  if (h.vsCurrent || h.view === 'changes') {
+    let args;
+    if (h.vsCurrent) args = ['diff', '-M', c.hash, '--', ...(c.path !== h.path ? [c.path, h.path] : [h.path])];
+    else if (c.parents[0]) args = ['diff', '-M', c.parents[0], c.hash, '--', ...(c.oldPath && c.renamed ? [c.oldPath, c.path] : [c.path])];
+    else args = ['show', '--format=', '-M', c.hash, '--', c.path];
+    const r = await bridge.git(args);
+    if (token !== h.token) return;
+    const d = Diff.parseDiff(r.stdout);
+    if (d.binary) html = '<div class="dv-msg">Archivo binario: no se puede mostrar la diferencia.</div>';
+    else if (!d.hunks.length) html = `<div class="dv-msg">${h.vsCurrent ? 'Tu archivo actual es igual a esta versión.' : c.renamed ? 'Solo se cambió el nombre o la carpeta; el contenido es el mismo.' : 'Sin cambios de contenido en este commit.'}</div>`;
+    else html = S.diffMode === 'split' ? Diff.renderSplit(d) : Diff.renderUnified(d);
+  } else if (h.view === 'file') {
+    const r = await bridge.git(['show', `${c.hash}:${c.path}`]);
+    if (token !== h.token) return;
+    if (!r.ok) html = `<div class="dv-msg">${esc(cleanErr(r.stderr))}</div>`;
+    else if (r.stdout.includes('\0')) html = '<div class="dv-msg">Archivo binario.</div>';
+    else {
+      const lines = r.stdout.replace(/\n$/, '').split('\n');
+      html = `<table class="diff unified hv-file"><colgroup><col class="ln"><col></colgroup>${lines.slice(0, HIST_MAX_LINES).map((t, i) => `<tr><td class="ln">${i + 1}</td><td class="code">${esc(t)}</td></tr>`).join('')}</table>` +
+        (lines.length > HIST_MAX_LINES ? `<div class="dv-msg">Se muestran las primeras ${HIST_MAX_LINES} líneas.</div>` : '');
+    }
+  } else {
+    const r = await bridge.git(['blame', '--porcelain', c.hash, '--', c.path]);
+    learnLog(['blame', shortSha(c.hash), '--', c.path], r.ok);
+    if (token !== h.token) return;
+    if (!r.ok) html = `<div class="dv-msg">${esc(cleanErr(r.stderr))}</div>`;
+    else {
+      const b = History.parseBlame(r.stdout);
+      const age = History.ageScale(b.lines);
+      let prev = null;
+      html = `<div class="hv-blame">${b.lines.slice(0, HIST_MAX_LINES).map((l) => {
+        const a = age(l.time);
+        const band = `hsl(32 85% ${Math.round(20 + a * 38)}%)`;
+        const first = l.hash !== prev;
+        prev = l.hash;
+        return `<div class="hb-row ${l.hash === c.hash ? 'hl' : ''} ${first ? 'first' : ''}">
+          <span class="hb-who" data-bh="${l.hash}" style="border-left-color:${band}" title="${esc(l.author)} · ${esc(fmtDate(l.time / 1000))}\n${esc(l.summary)}">${first ? `${esc(History.shortName(l.author))} · ${esc(Dashboard.ago(l.time))}` : ''}</span>
+          <span class="hb-num">${l.lineNo}</span><span class="hb-src">${esc(l.text)}</span></div>`;
+      }).join('')}</div>`;
+    }
+  }
+  box.innerHTML = html;
+}
+
+$('#dv-actions').addEventListener('click', async (e) => {
+  const h = S.diff;
+  if (!h || h.kind !== 'history') return;
+  const v = e.target.dataset.hv, a = e.target.dataset.hact;
+  if (v) { h.view = v; h.vsCurrent = false; localStorage.setItem('histView', v); renderHistory(); return; }
+  if (a === 'vs') { h.vsCurrent = !h.vsCurrent; renderHistory(); return; }
+  const c = h.list[h.sel];
+  if (a === 'goto') {
+    if (S.indexByHash.has(c.hash)) select(c.hash, true);
+    else toast('Ese commit no está cargado en el grafo (desplázate para cargar más).');
+    return;
+  }
+  if (a === 'restore' && !e.target.disabled) {
+    const dirty = [...S.status.staged, ...S.status.unstaged].some((f) => f.path === h.path);
+    const ok = await confirmBox('Restaurar versión', `«${h.path}» quedará como estaba en «${c.subject}» (${shortSha(c.hash)}), como un cambio sin commit.${dirty ? '\n\nOjo: el archivo tiene cambios sin commit, y esos cambios se reemplazarán.' : '\n\nSi te arrepientes, solo descarta ese cambio.'}`, 'Restaurar', dirty);
+    if (!ok) return;
+    const r = await op('Restaurando…', ['restore', `--source=${c.hash}`, '--', h.path], { quiet: true });
+    if (r.ok) toast(`«${h.path}» restaurado a la versión de ${shortSha(c.hash)}.`, 'ok');
+    else toast(cleanErr(r.stderr), 'error');
+  }
+});
+$('#dv-body').addEventListener('click', (e) => {
+  if (!S.diff || S.diff.kind !== 'history') return;
+  const ev = e.target.closest('.hv-ev');
+  if (ev) { historySelect(+ev.dataset.hi); return; }
+  const who = e.target.closest('[data-bh]');
+  if (who) {
+    const i = S.diff.list.findIndex((x) => x.hash === who.dataset.bh);
+    if (i !== -1) { S.diff.view = 'changes'; S.diff.vsCurrent = false; historySelect(i); if (S.diff.sel === i) renderHistory(); }
+  }
+});
+$('#dv-body').addEventListener('input', (e) => {
+  if (e.target.id !== 'hv-range' || !S.diff || S.diff.kind !== 'history') return;
+  historySelect(S.diff.list.length - 1 - +e.target.value);
+});
+
 function closeDiff() {
+  $('#dv-mode').style.display = '';
   S.diff = null;
   $('#diff-view').hidden = true;
   const det = document.getElementById('detail');
@@ -1567,6 +1739,7 @@ $('#dv-mode').addEventListener('click', (e) => {
   if (!m) return;
   S.diffMode = m;
   localStorage.setItem('diffMode', m);
+  if (S.diff && S.diff.kind === 'history') { $('#dv-mode').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m)); loadHistoryContent(); return; }
   renderDiff();
 });
 $('#dv-actions').addEventListener('click', async (e) => {
@@ -1577,6 +1750,7 @@ $('#dv-actions').addEventListener('click', async (e) => {
   if (a === 'unstage') { await unstage([f.path, ...(f.orig ? [f.orig] : [])]); closeDiff(); }
   if (a === 'discard') discardFile(f);
   if (a === 'reveal') bridge.reveal(f.path);
+  if (a === 'history') openHistory(f.path, S.diff.kind === 'commit' ? S.diff.hash : null);
 });
 
 // ============================================================ acciones git

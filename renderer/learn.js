@@ -101,6 +101,10 @@
         return 'Guarda una "foto" de lo que tienes preparado (staging) para poder restaurarlo después. No cambia tus archivos.';
       case 'read-tree':
         return 'Restaura lo preparado (staging) a partir de una "foto" guardada antes.';
+      case 'log':
+        return has(rest, '--follow') ? 'Muestra los commits que cambiaron ese archivo. Con --follow sigue el historial aunque el archivo haya cambiado de nombre o de carpeta.' : 'Muestra el historial de commits.';
+      case 'blame':
+        return 'Muestra, para cada línea del archivo, en qué commit y quién la escribió por última vez.';
       case 'clone':
         return 'Descarga una copia completa de un repositorio, con todo su historial.';
       case 'init':

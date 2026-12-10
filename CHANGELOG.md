@@ -1,5 +1,18 @@
 # Cambios
 
+## [1.7.0] - 2026-12-09
+
+### Añadido
+- **Historial de un archivo.** Se abre con clic derecho → **Ver historial** sobre un archivo (en el panel de cambios, en un commit o en una comparación), o con el botón 🕘 Historial del visor de diferencias.
+  - **Línea de tiempo** de todos los commits que tocaron el archivo, con autor, fecha y líneas agregadas y quitadas, más un deslizador para recorrerla. Sigue el archivo aunque se haya renombrado o movido.
+  - Tres vistas de cada versión: **Cambios** (qué cambió en ese commit), **Archivo completo** (cómo era) y **Quién cambió cada línea** (autoría por línea, con un tono que indica qué tan reciente es). Al hacer clic en el autor de una línea vas al commit donde se escribió. La app recuerda la última vista que usaste.
+  - **Comparar con la actual:** diferencias entre esa versión y tu archivo de hoy.
+  - **Restaurar esta versión:** trae el archivo como estaba, como un cambio sin commit. Avisa si el archivo tiene cambios que se reemplazarían.
+  - Con el historial abierto, las flechas ↑ y ↓ recorren las versiones.
+
+### Cambiado
+- El encabezado del visor de diferencias pasa sus botones a una segunda fila cuando no caben.
+
 ## [1.6.0] - 2026-12-09
 
 ### Añadido
