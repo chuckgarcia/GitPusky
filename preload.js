@@ -15,5 +15,12 @@ contextBridge.exposeInMainWorld('api', {
   gitignoreRead: () => ipcRenderer.invoke('gitignore:read'),
   gitignoreWrite: (content) => ipcRenderer.invoke('gitignore:write', content),
   repoMarkers: () => ipcRenderer.invoke('repo:markers'),
+  dashConfig: () => ipcRenderer.invoke('dash:config'),
+  dashAddFolder: (f) => ipcRenderer.invoke('dash:add-folder', f),
+  dashRemoveFolder: (f) => ipcRenderer.invoke('dash:remove-folder', f),
+  dashScan: () => ipcRenderer.invoke('dash:scan'),
+  dashGit: (repo, args) => ipcRenderer.invoke('dash:git', repo, args),
+  dashInfo: (repo, changed) => ipcRenderer.invoke('dash:info', repo, changed),
+  dashSync: (repo, action) => ipcRenderer.invoke('dash:sync', repo, action),
   onMenu: (cb) => ipcRenderer.on('menu', (_e, cmd) => cb(cmd)),
 });

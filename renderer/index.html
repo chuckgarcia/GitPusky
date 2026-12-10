@@ -13,6 +13,7 @@
         <span class="tb-label">Repositorio</span>
         <span id="repo-name">—</span>
       </button>
+      <button class="tb-btn" id="btn-dash" title="Tablero de repos (⇧⌘R)"><span class="ico">▦</span>Repos</button>
       <button class="tb-repo" id="btn-branch-pill" title="Rama actual">
         <span class="tb-label">Rama</span>
         <span id="current-branch">—</span>
@@ -86,21 +87,20 @@
     <aside id="detail"></aside>
   </div>
 
-  <div id="welcome" hidden>
-    <div class="welcome-card">
-      <div class="logo">
-        <img src="icon.png" width="120" height="120" alt="">
-        <h1>GitPusky</h1>
-        <p>Cliente Git visual para tu Mac</p>
-      </div>
-      <div class="welcome-actions">
-        <button class="primary" id="w-open">Abrir repositorio…</button>
-        <button class="btn" id="w-clone">Clonar…</button>
-        <button class="btn" id="w-init">Nuevo repositorio…</button>
-      </div>
-      <div class="recent-title">Recientes</div>
-      <div id="recent-list"></div>
+  <div id="dashboard" hidden>
+    <div class="db-bar">
+      <img src="icon.png" alt="" class="db-logo">
+      <div class="db-title"><b>Repositorios</b><span id="db-sub"></span></div>
+      <span class="grow"></span>
+      <button class="btn" id="db-open">Abrir…</button>
+      <button class="btn" id="db-clone">Clonar…</button>
+      <button class="btn" id="db-init">Nuevo…</button>
+      <button class="btn" id="db-folder">+ Carpeta</button>
+      <button class="primary" id="db-fetch">⟳ Fetch de todos</button>
+      <button class="icon-btn" id="db-close" title="Volver al repositorio (Esc)">✕</button>
     </div>
+    <div class="db-filters" id="db-filters"></div>
+    <div id="db-body"></div>
   </div>
 
   <div id="ctx-menu" hidden></div>
@@ -113,6 +113,7 @@
   <script src="learn.js"></script>
   <script src="preview.js"></script>
   <script src="gitignore.js"></script>
+  <script src="dashboard.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

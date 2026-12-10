@@ -77,6 +77,11 @@ Para compilar a mano en una PC con Windows: `npm install` y luego `npm run dist:
 - Commit con resumen y descripción, y amend del último commit. ⌘Enter hace el commit.
 - Si un merge, rebase o cherry-pick tiene conflictos, aparece un aviso para **Continuar** o **Abortar**. Los archivos en conflicto se marcan con **U**.
 
+**Tablero de repos**
+- El botón **Repos** (⇧⌘R) muestra todos los repositorios de las carpetas que elijas, por ejemplo `~/git`, ordenados por lo que necesita atención: merges a medias, cambios sin commit, commits por subir o por bajar.
+- Desde ahí puedes abrir un repo, o hacer Push y Pull con un clic (siempre con confirmación).
+- "Fetch de todos" actualiza todos los repos a la vez, y Pusky te recuerda los cambios y stashes olvidados.
+
 **Modo aprendizaje**
 - Actívalo con el botón 🎓 **Aprender** (⇧⌘A en Mac, Ctrl+Shift+A en Windows).
 - Los menús muestran el comando de Git de cada opción, y la caja de commit muestra el comando que se va a ejecutar.

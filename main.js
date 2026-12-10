@@ -84,6 +84,94 @@ ipcMain.handle('repo:open-dialog', async () => {
 ipcMain.handle('repo:open', (_e, dir) => openRepo(dir));
 ipcMain.handle('repo:recent', () => readRecent());
 
+// ---------- Tablero de repos ----------
+// Carpetas elegidas por el usuario y repos encontrados en ellas. Los comandos del tablero
+// solo se permiten en repos de esta lista (o en los recientes), y solo los de lectura listados abajo.
+const dashFile = () => path.join(app.getPath('userData'), 'dashboard.json');
+function readDash() { try { return { folders: [], ...JSON.parse(fs.readFileSync(dashFile(), 'utf8')) }; } catch { return { folders: [] }; } }
+function writeDash(d) { try { fs.mkdirSync(path.dirname(dashFile()), { recursive: true }); fs.writeFileSync(dashFile(), JSON.stringify(d, null, 2)); } catch {} }
+const knownRepos = new Set();
+const SKIP_DIRS = new Set(['node_modules', 'vendor', 'target', 'build', 'dist', 'Library', '.Trash']);
+const isRepo = (dir) => { try { return fs.existsSync(path.join(dir, '.git')); } catch { return false; } };
+function findRepos(root, depth = 2, out = []) {
+  if (isRepo(root)) { out.push(root); return out; }
+  if (depth <= 0) return out;
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+    findRepos(path.join(root, e.name), depth - 1, out);
+    if (out.length > 300) break;
+  }
+  return out;
+}
+
+ipcMain.handle('dash:config', () => {
+  const d = readDash();
+  const suggestion = path.join(app.getPath('home'), 'git');
+  return { folders: d.folders.filter((f) => fs.existsSync(f)), suggestion: fs.existsSync(suggestion) ? suggestion : null, home: app.getPath('home') };
+});
+ipcMain.handle('dash:add-folder', async (_e, folder) => {
+  let dir = folder;
+  if (!dir) {
+    const res = await dialog.showOpenDialog(win, { title: 'Carpeta donde guardas tus proyectos', properties: ['openDirectory'] });
+    if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true };
+    dir = res.filePaths[0];
+  }
+  if (!fs.existsSync(dir)) return { ok: false, error: 'La carpeta no existe.' };
+  const d = readDash();
+  if (!d.folders.includes(dir)) d.folders.push(dir);
+  writeDash(d);
+  return { ok: true, folders: d.folders };
+});
+ipcMain.handle('dash:remove-folder', (_e, folder) => {
+  const d = readDash();
+  d.folders = d.folders.filter((f) => f !== folder);
+  writeDash(d);
+  return { ok: true, folders: d.folders };
+});
+ipcMain.handle('dash:scan', () => {
+  const d = readDash();
+  const inFolders = [];
+  for (const f of d.folders) if (fs.existsSync(f)) findRepos(f, 2, inFolders);
+  const set = new Set(inFolders);
+  const others = readRecent().filter((r) => !set.has(r) && !d.folders.some((f) => r.startsWith(f + path.sep)));
+  knownRepos.clear();
+  [...inFolders, ...others].forEach((r) => knownRepos.add(r));
+  return { repos: inFolders.map((r) => ({ path: r, group: 'folder' })).concat(others.map((r) => ({ path: r, group: 'recent' }))) };
+});
+
+const DASH_READ = new Set(['status', 'stash', 'log', 'rev-list', 'symbolic-ref', 'rev-parse', 'for-each-ref', 'remote']);
+ipcMain.handle('dash:git', async (_e, repo, args) => {
+  if (!knownRepos.has(repo)) return { ok: false, code: 1, stdout: '', stderr: 'Repositorio no permitido.' };
+  if (!Array.isArray(args) || !args.every((a) => typeof a === 'string') || !DASH_READ.has(args[0])) return { ok: false, code: 1, stdout: '', stderr: 'Comando no permitido.' };
+  if (args[0] === 'stash' && args[1] !== 'list') return { ok: false, code: 1, stdout: '', stderr: 'Comando no permitido.' };
+  return runGit(repo, args);
+});
+// Datos que Git no da por comando: operación a medias y antigüedad de los cambios
+ipcMain.handle('dash:info', async (_e, repo, changed) => {
+  if (!knownRepos.has(repo)) return null;
+  const r = await runGit(repo, ['rev-parse', '--git-dir']);
+  let state = null;
+  if (r.ok) {
+    const gd = path.resolve(repo, r.stdout.trim());
+    const has = (f) => fs.existsSync(path.join(gd, f));
+    state = has('rebase-merge') || has('rebase-apply') ? 'rebase' : has('MERGE_HEAD') ? 'merge' : has('CHERRY_PICK_HEAD') ? 'cherry-pick' : has('REVERT_HEAD') ? 'revert' : null;
+  }
+  let newest = 0;
+  for (const rel of (Array.isArray(changed) ? changed : []).slice(0, 60)) {
+    try { newest = Math.max(newest, fs.statSync(path.join(repo, rel)).mtimeMs); } catch {}
+  }
+  return { state, newestChange: newest || null };
+});
+// Acciones con red, confirmadas en la interfaz. Pull solo avanza (fast-forward): nunca crea merges ni conflictos fuera de la vista.
+ipcMain.handle('dash:sync', async (_e, repo, action) => {
+  if (!knownRepos.has(repo)) return { ok: false, code: 1, stdout: '', stderr: 'Repositorio no permitido.' };
+  const cmds = { fetch: ['fetch', '--all', '--prune', '--quiet'], pull: ['pull', '--ff-only', '--quiet'], push: ['push', '--quiet'] };
+  if (!cmds[action]) return { ok: false, code: 1, stdout: '', stderr: 'Acción no permitida.' };
+  return runGit(repo, cmds[action]);
+});
+
 ipcMain.handle('repo:init', async () => {
   const res = await dialog.showOpenDialog(win, { title: 'Carpeta para el nuevo repositorio', properties: ['openDirectory', 'createDirectory'] });
   if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true };
@@ -172,6 +260,7 @@ function buildMenu() {
     {
       label: 'Repositorio',
       submenu: [
+        { label: 'Tablero de repos', accelerator: 'CmdOrCtrl+Shift+R', click: () => send('dashboard') },
         { label: 'Abrir…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
         { label: 'Clonar…', accelerator: 'CmdOrCtrl+Shift+O', click: () => send('clone') },
         { type: 'separator' },

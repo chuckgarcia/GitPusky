@@ -178,7 +178,7 @@ async function openResult(res) {
   S.selected = null; S.compare = null; S.view = { kind: null }; S.logLimit = LOG_STEP;
   S.draft = { summary: '', desc: '', amend: false };
   closeDiff();
-  $('#welcome').hidden = true;
+  hideDashboard();
   $('#repo-name').textContent = res.name;
   $('#repo-name').title = res.path;
   localStorage.setItem('lastRepo', res.path);
@@ -206,20 +206,186 @@ async function backgroundFetch({ force = false } = {}) {
 }
 setInterval(() => backgroundFetch(), FETCH_PERIOD);
 
-async function showWelcome() {
-  $('#welcome').hidden = false;
-  const list = await bridge.recent();
-  $('#recent-list').innerHTML = list.length
-    ? list.map((p) => `<div class="recent" data-path="${esc(p)}"><b>${esc(p.split('/').pop())}</b><span class="p">${esc(p)}</span></div>`).join('')
-    : '<div class="empty-note">Todavía no has abierto ningún repositorio.</div>';
+// ============================================================ tablero de repos
+const DB = { items: [], filter: localStorage.getItem('dbFilter') || 'all', query: '', config: null, lastFetch: 0, fetching: false, loading: false };
+const DB_FETCH_EVERY = 10 * 60 * 1000;
+
+function dashVisible() { return !$('#dashboard').hidden; }
+function hideDashboard() { $('#dashboard').hidden = true; }
+async function showDashboard() {
+  $('#dashboard').hidden = false;
+  $('#db-close').hidden = !S.repo;
+  await loadDashboard();
+  autoFetchDashboard();
 }
-$('#recent-list').addEventListener('click', async (e) => {
-  const el = e.target.closest('.recent');
-  if (el) openResult(await bridge.openRepo(el.dataset.path));
+const showWelcome = showDashboard;
+
+async function readRepoState(repoPath, group) {
+  const name = repoPath.split(/[\\/]/).pop();
+  const it = { path: repoPath, name, group };
+  try {
+    const g = (args) => bridge.dashGit(repoPath, args);
+    const [st, stash, last, rem] = await Promise.all([
+      g(['status', '--porcelain=v2', '--branch', '-z']),
+      g(['stash', 'list', '--format=%ct']),
+      g(['log', '-1', '--format=%ct%x1f%s']),
+      g(['remote']),
+    ]);
+    if (!st.ok) throw new Error(st.stderr);
+    it.status = Dashboard.parseStatus(st.stdout);
+    it.stashes = stash.stdout.split('\n').filter(Boolean).map(Number);
+    const [t, subj] = last.ok ? last.stdout.trim().split('\x1f') : [];
+    it.lastTime = t ? +t * 1000 : 0;
+    it.lastSubject = subj || '';
+    it.hasRemote = !!rem.stdout.trim();
+    const info = await bridge.dashInfo(repoPath, it.status.changed);
+    it.state = info && info.state;
+    it.newestChange = info && info.newestChange;
+  } catch (err) {
+    it.error = String(err.message || err);
+  }
+  it.sum = Dashboard.summarize(it);
+  return it;
+}
+
+async function loadDashboard() {
+  if (DB.loading) return;
+  DB.loading = true;
+  try {
+    DB.config = await bridge.dashConfig();
+    if (!DB.config.folders.length) { renderDashboard(); return; }
+    const { repos } = await bridge.dashScan();
+    if (!DB.items.length) { $('#db-body').innerHTML = '<div class="db-empty">Buscando repositorios…</div>'; }
+    const out = [];
+    // De 6 en 6 para no lanzar decenas de procesos de git a la vez
+    for (let i = 0; i < repos.length; i += 6) out.push(...await Promise.all(repos.slice(i, i + 6).map((r) => readRepoState(r.path, r.group))));
+    DB.items = out;
+    renderDashboard();
+  } finally { DB.loading = false; }
+}
+
+function dbRow(it) {
+  const s = it.sum, st = it.status;
+  const branch = st ? (st.detached ? 'HEAD' : st.branch || '—') : '';
+  const badges = s.badges.map((b) => `<span class="db-chip ${b.tone}">${esc(b.text)}</span>`).join('');
+  const act = { open: ['Abrir', it.path === S.repo ? 'primary' : 'btn'], push: ['Push', 'btn'], pull: ['Pull', 'btn'] }[s.action];
+  return `<div class="db-row" data-path="${esc(it.path)}" title="${esc(it.path)}">
+    <span class="db-dot ${s.tone}"></span>
+    <span class="db-name">${esc(it.name)}${it.path === S.repo ? ' <span class="db-cur">abierto</span>' : ''}</span>
+    <span class="db-branch">${branch ? `<span class="pill" style="background:${branch === 'main' || branch === 'master' ? '#3fb6f2' : '#f2a33f'}">${esc(branch)}</span>` : ''}</span>
+    <span class="db-badges">${badges}</span>
+    <span class="db-last">${it.lastTime ? esc(Dashboard.ago(it.lastTime)) + ' · ' + esc(it.lastSubject) : (it.error ? '' : 'sin commits')}</span>
+    <span class="db-acts">${s.action !== 'open' ? `<button class="btn" data-db="open">Abrir</button>` : ''}<button class="${act[1]}" data-db="${s.action}">${act[0]}</button></span>
+  </div>`;
+}
+
+function renderDashboard() {
+  const cfg = DB.config || { folders: [] };
+  $('#db-sub').textContent = cfg.folders.length
+    ? `${cfg.folders.map((f) => f.replace(cfg.home, '~')).join(', ')} · ${DB.items.length} repo${DB.items.length === 1 ? '' : 's'}${DB.lastFetch ? ' · fetch ' + Dashboard.ago(DB.lastFetch) : ''}`
+    : '';
+  $('#db-fetch').disabled = !DB.items.length || DB.fetching;
+  if (!cfg.folders.length) {
+    $('#db-filters').innerHTML = '';
+    $('#db-body').innerHTML = `<div class="db-setup">
+      <img src="icon.png" alt="">
+      <h2>Elige la carpeta donde guardas tus proyectos</h2>
+      <p>GitPusky buscará los repositorios que hay dentro y te mostrará cuáles necesitan atención: cambios sin commit, commits por subir o por bajar, merges a medias…</p>
+      <div class="db-setup-btns">${cfg.suggestion ? `<button class="primary" data-db="use-suggestion">Usar ${esc(cfg.suggestion.replace(cfg.home, '~'))}</button>` : ''}<button class="${cfg.suggestion ? 'btn' : 'primary'}" data-db="pick">Elegir carpeta…</button></div>
+    </div>`;
+    return;
+  }
+  const counts = Object.fromEntries(Object.entries(Dashboard.FILTERS).map(([k, f]) => [k, DB.items.filter(f).length]));
+  const labels = { all: 'Todos', attention: 'Necesitan atención', changes: 'Con cambios', ahead: 'Por subir', behind: 'Por bajar' };
+  $('#db-filters').innerHTML = Object.keys(labels).map((k) => `<button class="db-filter ${DB.filter === k ? 'on' : ''}" data-f="${k}">${labels[k]} <span>${counts[k]}</span></button>`).join('') +
+    `<span class="grow"></span><input id="db-q" type="search" placeholder="Buscar repo…" spellcheck="false" value="${esc(DB.query)}">` +
+    cfg.folders.map((f) => `<span class="db-folder" title="${esc(f)}">${esc(f.replace(cfg.home, '~'))}<button data-rmfolder="${esc(f)}" title="Quitar carpeta del tablero">✕</button></span>`).join('');
+  const q = DB.query.toLowerCase();
+  const visible = Dashboard.sort(DB.items.filter(Dashboard.FILTERS[DB.filter]).filter((it) => !q || it.name.toLowerCase().includes(q)));
+  const att = visible.filter((it) => it.group === 'folder' && it.sum.urgency > 0);
+  const ok = visible.filter((it) => it.group === 'folder' && it.sum.urgency === 0);
+  const rec = visible.filter((it) => it.group === 'recent');
+  const notes = DB.items.flatMap((it) => it.sum.notes.map((n) => `<b>${esc(it.name)}</b> ${esc(n)}`));
+  $('#db-body').innerHTML =
+    (notes.length ? `<div class="db-pusky"><img src="icon.png" alt=""><div><b>Pusky:</b> ${notes.slice(0, 3).join('<br>')}${notes.length > 3 ? `<br><span class="mute">y ${notes.length - 3} aviso${notes.length - 3 === 1 ? '' : 's'} más</span>` : ''}</div></div>` : '') +
+    (att.length ? `<div class="db-grp">Necesitan atención</div>${att.map(dbRow).join('')}` : '') +
+    (ok.length ? `<div class="db-grp">Al día</div>${ok.map(dbRow).join('')}` : '') +
+    (rec.length ? `<div class="db-grp">Otros recientes</div>${rec.map(dbRow).join('')}` : '') +
+    (!visible.length ? `<div class="db-empty">${DB.items.length ? 'Ningún repo coincide con el filtro.' : 'No encontré repositorios en esa carpeta (se buscan hasta dos niveles adentro).'}</div>` : '');
+}
+
+async function dashAction(it, action) {
+  if (action === 'open') { openResult(await bridge.openRepo(it.path)); return; }
+  const st = it.status;
+  const verb = action === 'push' ? 'Push' : 'Pull';
+  const n = action === 'push' ? st.ahead : st.behind;
+  const range = action === 'push' ? `${st.upstream}..HEAD` : `HEAD..${st.upstream}`;
+  const log = await bridge.dashGit(it.path, ['log', '--format=%h  %s', '--max-count=12', range]);
+  const ok = await modal({
+    title: `${verb} de «${it.name}»`,
+    message: `${action === 'push' ? `Se subirán ${n} commit${n === 1 ? '' : 's'} de «${st.branch}» a ${st.upstream}:` : `Se bajarán ${n} commit${n === 1 ? '' : 's'} de ${st.upstream} a «${st.branch}» (solo si tu rama puede avanzar sin merge):`}\n\n${log.stdout.trim() || '(sin detalle)'}${n > 12 ? `\n… y ${n - 12} más` : ''}`,
+    ok: verb,
+  });
+  if (!ok) return;
+  setBusy(`${verb} de ${it.name}…`);
+  let r;
+  try { r = await bridge.dashSync(it.path, action); } finally { setBusy(null); }
+  learnLog(action === 'push' ? ['push'] : ['pull', '--ff-only'], r.ok);
+  if (r.ok) toast(`${verb} de «${it.name}» completado.`, 'ok');
+  else if (action === 'pull' && /Not possible to fast-forward|diverg|fast-forward/i.test(r.stderr)) toast(`«${it.name}» tiene commits propios y no puede solo avanzar. Ábrelo para hacer pull con merge y ver la vista previa.`, 'error', 9000);
+  else toast(cleanErr(r.stderr), 'error');
+  const fresh = await readRepoState(it.path, it.group);
+  DB.items = DB.items.map((x) => (x.path === it.path ? fresh : x));
+  renderDashboard();
+}
+
+async function fetchAllRepos({ silent = false } = {}) {
+  if (DB.fetching) return;
+  const targets = DB.items.filter((it) => it.hasRemote && !it.error);
+  if (!targets.length) return;
+  DB.fetching = true;
+  DB.lastFetch = Date.now();
+  if (!silent) setBusy(`Fetch de ${targets.length} repos…`);
+  let fails = 0;
+  try {
+    for (let i = 0; i < targets.length; i += 4) {
+      const res = await Promise.all(targets.slice(i, i + 4).map((it) => bridge.dashSync(it.path, 'fetch')));
+      fails += res.filter((r) => !r.ok).length;
+      if (!silent) setBusy(null), setBusy(`Fetch ${Math.min(i + 4, targets.length)} de ${targets.length}…`);
+    }
+  } finally { if (!silent) setBusy(null); DB.fetching = false; }
+  learnLog(['fetch', '--all', '--prune'], fails === 0, silent);
+  if (!silent) toast(fails ? `Fetch terminado. ${fails} repo${fails === 1 ? '' : 's'} no se pudieron actualizar (revisa su conexión o credenciales).` : 'Todos los repos están al día con su servidor.', fails ? 'error' : 'ok');
+  await loadDashboard();
+}
+function autoFetchDashboard() {
+  if (dashVisible() && Date.now() - DB.lastFetch > DB_FETCH_EVERY) fetchAllRepos({ silent: true });
+}
+setInterval(autoFetchDashboard, 60 * 1000);
+
+$('#dashboard').addEventListener('click', async (e) => {
+  const f = e.target.closest('[data-f]');
+  if (f) { DB.filter = f.dataset.f; localStorage.setItem('dbFilter', DB.filter); renderDashboard(); return; }
+  const rm = e.target.dataset && e.target.dataset.rmfolder;
+  if (rm) { await bridge.dashRemoveFolder(rm); DB.items = []; await loadDashboard(); return; }
+  const a = e.target.dataset && e.target.dataset.db;
+  if (a === 'use-suggestion') { await bridge.dashAddFolder(DB.config.suggestion); await loadDashboard(); autoFetchDashboard(); return; }
+  if (a === 'pick') { const r = await bridge.dashAddFolder(); if (r.ok) { await loadDashboard(); autoFetchDashboard(); } return; }
+  const row = e.target.closest('.db-row');
+  if (!row) return;
+  const it = DB.items.find((x) => x.path === row.dataset.path);
+  if (!it) return;
+  if (a) dashAction(it, a);
+  else if (e.detail === 2) dashAction(it, 'open');
 });
-$('#w-open').onclick = async () => openResult(await bridge.openDialog());
-$('#w-init').onclick = async () => openResult(await bridge.initRepo());
-$('#w-clone').onclick = cloneRepo;
+$('#dashboard').addEventListener('input', (e) => { if (e.target.id === 'db-q') { DB.query = e.target.value; const pos = e.target.selectionStart; renderDashboard(); const q = $('#db-q'); q.focus(); q.setSelectionRange(pos, pos); } });
+$('#db-open').onclick = async () => openResult(await bridge.openDialog());
+$('#db-clone').onclick = cloneRepo;
+$('#db-init').onclick = async () => openResult(await bridge.initRepo());
+$('#db-folder').onclick = async () => { const r = await bridge.dashAddFolder(); if (r.ok) { await loadDashboard(); autoFetchDashboard(); } };
+$('#db-fetch').onclick = () => fetchAllRepos();
+$('#db-close').onclick = () => { if (S.repo) hideDashboard(); };
+$('#btn-dash').onclick = () => (dashVisible() && S.repo ? hideDashboard() : showDashboard());
 $('#btn-repo').onclick = async (e) => {
   const list = await bridge.recent();
   showMenu(e, [
@@ -702,6 +868,7 @@ document.addEventListener('keydown', (e) => {
   const tag = document.activeElement && document.activeElement.tagName;
   if (e.key === 'Escape') {
     hideMenu();
+    if (dashVisible() && S.repo) { hideDashboard(); return; }
     if (!$('#diff-view').hidden) { closeDiff(); return; }
     if (tag === 'INPUT') document.activeElement.blur();
     return;
@@ -1956,7 +2123,9 @@ const commands = {
   reveal: () => bridge.reveal(),
   learn: () => toggleLearn(),
   gitignore: () => openGitignoreEditor(),
+  dashboard: () => (dashVisible() && S.repo ? hideDashboard() : showDashboard()),
   focus: async () => {
+    if (dashVisible() && !S.busy && !$('#modal-root').children.length) { loadDashboard(); autoFetchDashboard(); return; }
     if (!S.repo || S.busy || $('#modal-root').children.length) return;
     await loadAll();
     backgroundFetch();
@@ -1964,7 +2133,7 @@ const commands = {
 };
 document.querySelectorAll('[data-cmd]').forEach((b) => { b.onclick = () => { if (S.repo) commands[b.dataset.cmd](); }; });
 bridge.onMenu((cmd) => {
-  if (!S.repo && !['open', 'clone', 'learn'].includes(cmd)) return;
+  if (!S.repo && !['open', 'clone', 'learn', 'dashboard', 'focus'].includes(cmd)) return;
   if (commands[cmd]) commands[cmd]();
 });
 

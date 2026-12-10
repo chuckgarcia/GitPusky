@@ -1,5 +1,20 @@
 # Cambios
 
+## [1.6.0] - 2026-12-09
+
+### Añadido
+- **Tablero de repos** (botón **Repos**, menú Repositorio → Tablero de repos, o ⇧⌘R / Ctrl+Shift+R). Reemplaza la pantalla de bienvenida.
+  - Eliges una o varias carpetas, por ejemplo `~/git`, y GitPusky encuentra los repositorios que hay dentro, hasta dos niveles.
+  - Cada repo muestra su rama, cambios sin commit, commits por subir o por bajar, merge o rebase a medias, conflictos, stashes, rama remota borrada, HEAD desacoplado, si no tiene remoto y su último commit.
+  - Los repos se ordenan por urgencia, en tres grupos: **Necesitan atención**, **Al día** y **Otros recientes** (los abiertos fuera de tus carpetas).
+  - Filtros (Necesitan atención, Con cambios, Por subir, Por bajar) y búsqueda por nombre.
+  - **Push** y **Pull** desde el tablero, con confirmación y la lista de commits. Pull solo avanza (fast-forward); si hace falta un merge, te pide abrir el repo.
+  - **Fetch de todos**, y un fetch en silencio como máximo cada 10 minutos mientras el tablero está a la vista.
+  - **Pusky avisa** de cambios sin commit o stashes guardados desde hace más de 7 días.
+
+### Seguridad
+- El tablero solo ejecuta comandos de Git de lectura en los repos que encontró, más fetch, pull (solo fast-forward) y push. Nunca escribe archivos.
+
 ## [1.5.0] - 2026-12-09
 
 ### Añadido
