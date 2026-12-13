@@ -8,7 +8,12 @@ window.CONTENIDO = {
   portada: {
     titulo: ["Tus ramas, ", "claras", ".", "Tus commits, cuidados."],
     texto: "Un cliente Git visual para Mac y Windows. Ve el grafo de tu repositorio, prepara y compara cambios, resuelve conflictos con los nombres reales de tus ramas, y deja que Pusky revise tus commits antes de que se te escape una contraseña.",
-    captura: { ruta: "img/grafo.jpg", alt: "Grafo de ramas de GitPusky con un repositorio de prueba: ramas a colores, merges y tags" }
+    // Pusky grande junto al grafo: el ícono va sin cambios y la captura empieza después de él.
+    composicion: {
+      pusky: "img/icono-grande.png",
+      grafo: "img/grafo-panel.jpg",
+      alt: "Pusky, el pug del ícono de GitPusky, con las arrugas de la frente en forma de ramas, junto al grafo de ramas de la app con un repositorio de prueba"
+    }
   },
 
   descargas: {
@@ -34,6 +39,12 @@ window.CONTENIDO = {
 
   // Bloques con captura, alternando lado.
   destacados: [
+    {
+      titulo: "Tu historial, claro",
+      texto: "Cada rama con su color, los merges y los tags a la vista, y el detalle del commit a un clic.",
+      puntos: ["Clic derecho para merge, rebase, cherry-pick, revert o reset.", "Diffs lado a lado o unificados.", "Busca commits por mensaje, autor o SHA."],
+      captura: { ruta: "img/grafo.jpg", alt: "Ventana completa de GitPusky: repos y ramas a la izquierda, el grafo al centro y el detalle a la derecha" }
+    },
     {
       titulo: "Conflictos sin miedo",
       texto: "Cada bloque con los dos lados, con el nombre de su rama. Un clic para elegir, o escríbelo a mano.",

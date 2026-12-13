@@ -54,8 +54,10 @@ function portada() {
   const h1 = $("titulo");
   h1.replaceChildren(a, el("em", null, b), c, el("br"), d);
   $("intro").textContent = C.portada.texto;
-  $("captura").src = C.portada.captura.ruta;
-  $("captura").alt = C.portada.captura.alt;
+  const comp = C.portada.composicion;
+  $("comp-grafo").src = comp.grafo;
+  $("comp-pusky").src = comp.pusky;
+  $("composicion").setAttribute("aria-label", comp.alt);
 }
 
 function boton(principal, d, href, evento) {

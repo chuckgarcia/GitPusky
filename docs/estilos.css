@@ -49,6 +49,10 @@ h1 em { font-style: normal; color: var(--accent); }
 .nota { width: 100%; background: var(--panel); border: 1px dashed var(--border-fuerte); border-radius: 8px; padding: 12px 14px; font-size: 14px; color: var(--muted); }
 .meta { margin-top: 14px; font-size: 13px; color: var(--tenue); }
 .meta .tenue { color: var(--tenue); }
+/* Pusky + grafo: el ícono grande a la izquierda y la captura empezando después de él, sin taparse. */
+.pusky-grafo { position: relative; aspect-ratio: 16 / 10; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: radial-gradient(120% 90% at 18% 42%, #2a3140 0%, #1b1e24 55%, #15171c 100%); }
+.pusky-grafo .cap { position: absolute; left: 48%; top: 16%; width: 80%; height: auto; border-radius: 10px; border: 1px solid var(--border-fuerte); box-shadow: 0 18px 50px rgba(0, 0, 0, .55); }
+.pusky-grafo .pug { position: absolute; left: 3%; top: 50%; height: 64%; width: auto; transform: translateY(-50%); filter: drop-shadow(0 14px 30px rgba(0, 0, 0, .55)); }
 .captura { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--border-fuerte); box-shadow: 0 22px 60px rgba(0, 0, 0, .45); }
 
 /* Secciones */
@@ -88,6 +92,7 @@ noscript p { padding: 20px; }
   .portada, .duo { grid-template-columns: 1fr; gap: 28px; }
   .duo.invertido > :first-child { order: 0; }
   .portada { padding-top: 36px; }
+  .portada .pusky-grafo { order: -1; }
   .rejilla { grid-template-columns: 1fr 1fr; }
   .botones .btn { flex: 1 1 100%; }
 }
