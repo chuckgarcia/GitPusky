@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Solo archivos propios. Las únicas conexiones externas: la API de GitHub (último Release)
+     y el pixel de GoatCounter. No hay scripts, estilos ni fuentes de terceros. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://gitpusky.goatcounter.com; connect-src https://api.github.com; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>GitPusky · Cliente Git visual para Mac y Windows</title>
+<meta name="description" content="GitPusky es un cliente Git visual y gratuito para Mac y Windows: grafo de ramas, vista previa de merge y rebase, editor de conflictos, tablero de repos y un pug que revisa tus commits.">
+<meta name="theme-color" content="#1b1e24">
+<meta property="og:title" content="GitPusky">
+<meta property="og:description" content="Cliente Git visual para Mac y Windows. Tus ramas, claras. Tus commits, cuidados.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://chuckgarcia.github.io/GitPusky/">
+<meta property="og:site_name" content="GitPusky">
+<meta property="og:locale" content="es_MX">
+<meta property="og:image" content="https://chuckgarcia.github.io/GitPusky/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="GitPusky: el ícono del pug junto al grafo de ramas de la app">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icono.png">
+<link rel="stylesheet" href="estilos.css?v=1">
+<script src="contenido.js?v=1" defer></script>
+<script src="sitio.js?v=1" defer></script>
+</head>
+<body>
+<a class="saltar" href="#principal">Ir al contenido</a>
+
+<header class="nav">
+  <div class="ancho nav-in">
+    <a class="marca" href="#inicio"><img src="img/icono.png" alt="" width="28" height="28">GitPusky</a>
+    <nav aria-label="Secciones">
+      <a href="#funciones">Funciones</a>
+      <a href="#instalar">Instalar</a>
+      <a href="https://github.com/chuckgarcia/GitPusky" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="principal">
+  <section class="portada ancho" id="inicio">
+    <div>
+      <h1 id="titulo">GitPusky</h1>
+      <p class="intro" id="intro">Un cliente Git visual para Mac y Windows.</p>
+      <div id="descargas" class="botones">
+        <a class="btn pri" href="https://github.com/chuckgarcia/GitPusky/releases/latest">Descargar GitPusky<small>Mac y Windows</small></a>
+      </div>
+      <p class="meta" id="meta"></p>
+    </div>
+    <img class="captura" id="captura" src="img/grafo.jpg" alt="Grafo de ramas de GitPusky" width="1200" height="417">
+  </section>
+
+  <section class="bloque" id="funciones">
+    <div class="ancho">
+      <h2 id="funciones-titulo">Funciones</h2>
+      <div class="rejilla" id="funciones-lista"></div>
+    </div>
+  </section>
+
+  <div id="destacados"></div>
+
+  <section class="bloque" id="instalar">
+    <div class="ancho">
+      <h2 id="instalar-titulo">Instalar</h2>
+      <div class="pestanas" role="tablist">
+        <button type="button" role="tab" data-so="mac" aria-selected="true">Mac</button>
+        <button type="button" role="tab" data-so="windows" aria-selected="false">Windows</button>
+      </div>
+      <ol class="pasos" id="pasos"></ol>
+    </div>
+  </section>
+</main>
+
+<footer class="pie">
+  <div class="ancho pie-in" id="pie"></div>
+</footer>
+<noscript><p class="ancho">Descarga GitPusky desde <a href="https://github.com/chuckgarcia/GitPusky/releases/latest">la página de versiones en GitHub</a>.</p></noscript>
+</body>
+</html>

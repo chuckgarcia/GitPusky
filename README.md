@@ -2,6 +2,8 @@
 
 App de escritorio (Electron) al estilo GitKraken: grafo de ramas con commits, merges y tags; staging y commits; gestión de ramas, tags y stashes; y comparación de archivos entre commits, ramas o el directorio de trabajo.
 
+**Sitio y descargas:** https://chuckgarcia.github.io/GitPusky/ · también en [Releases](https://github.com/chuckgarcia/GitPusky/releases/latest) (Mac con Apple Silicon y Windows 10 u 11).
+
 ## Requisitos
 
 - **Git**
@@ -13,7 +15,7 @@ App de escritorio (Electron) al estilo GitKraken: grafo de ramas con commits, me
 ## Ejecutarla
 
 ```bash
-cd ramas
+cd gitpusky
 npm install      # solo la primera vez (descarga Electron)
 npm start
 ```
@@ -142,3 +144,12 @@ renderer/
   graph.js         cálculo de carriles y dibujo del grafo
   diff.js          lectura y render de diffs
 ```
+
+## Sitio web
+
+La página pública está en `docs/` y GitHub Pages la publica desde `main` (carpeta `/docs`) en cada push.
+
+- Los textos están en `docs/contenido.js`; `docs/sitio.js` arma la página.
+- La versión y los enlaces de descarga se leen del último Release al abrir la página. Si la API de GitHub no responde, los botones llevan a Releases.
+- Las visitas y los clics en «Descargar» se cuentan en GoatCounter (`gitpusky.goatcounter.com`) con un pixel, sin scripts de terceros.
+- Para verla en local: `python3 -m http.server 4321` dentro de `docs/` y abre http://localhost:4321.
